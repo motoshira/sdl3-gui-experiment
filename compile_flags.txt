@@ -1,0 +1,7 @@
+-std=c11
+-Wall
+-Wextra
+-Wpedantic
+-I/opt/homebrew/opt/sdl3_ttf/include
+-I/opt/homebrew/include
+-Isrc

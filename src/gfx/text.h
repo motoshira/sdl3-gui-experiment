@@ -1,0 +1,81 @@
+#ifndef GFX_TEXT_H
+#define GFX_TEXT_H
+
+#include "gfx/canvas.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define FONT_MAX_CANDIDATES 8
+#define FONT_MAX_FALLBACKS 4
+#define FONT_PATH_MAX 256
+#define TEXT_FONT_CACHE_MAX 32
+#define TEXT_OBJ_CACHE_MAX 256
+
+typedef enum {
+    FONT_UI = 0,
+    FONT_MONO = 1,
+    FONT_ROLE_COUNT = 2
+} FontRole;
+
+typedef struct {
+    char primary[FONT_MAX_CANDIDATES][FONT_PATH_MAX];
+    int primary_count;
+    char fallbacks[FONT_MAX_CANDIDATES][FONT_PATH_MAX];
+    int fallback_count;
+} FontFamilySpec;
+
+typedef struct {
+    FontFamilySpec families[FONT_ROLE_COUNT];
+} FontConfig;
+
+typedef struct {
+    bool used;
+    FontRole role;
+    int px_size;
+    TTF_Font *primary;
+    TTF_Font *fallbacks[FONT_MAX_FALLBACKS];
+    int fallback_count;
+} FontSlot;
+
+typedef struct {
+    bool used;
+    uint64_t hash;
+    FontRole role;
+    int px_size;
+    int wrap_px;
+    char *str;
+    TTF_Text *text;
+    uint64_t last_frame;
+} TextCacheEntry;
+
+typedef struct {
+    SDL_Renderer *ren;
+    TTF_TextEngine *engine;
+    FontConfig config;
+    float scale;
+    uint64_t frame;
+    FontSlot fonts[TEXT_FONT_CACHE_MAX];
+    TextCacheEntry cache[TEXT_OBJ_CACHE_MAX];
+    char resolved_primary[FONT_ROLE_COUNT][FONT_PATH_MAX];
+    char resolved_fallback[FONT_ROLE_COUNT][FONT_PATH_MAX];
+} TextEngine;
+
+bool font_config_load(FontConfig *cfg, const char *json_path, char *err, size_t err_cap);
+
+bool text_init(TextEngine *te, SDL_Renderer *ren, const FontConfig *cfg, float dpi_scale, char *err, size_t err_cap);
+void text_destroy(TextEngine *te);
+void text_set_scale(TextEngine *te, float dpi_scale);
+void text_begin_frame(TextEngine *te);
+
+float text_line_height(TextEngine *te, FontRole role, float size_dp);
+void text_measure(TextEngine *te, FontRole role, float size_dp, const char *utf8, float wrap_dp, float *out_w, float *out_h);
+void text_draw(TextEngine *te, Canvas *cv, FontRole role, float size_dp, float x_dp, float y_dp, float wrap_dp, Color color, const char *utf8);
+
+const char *text_resolved_primary(const TextEngine *te, FontRole role);
+const char *text_resolved_fallback(const TextEngine *te, FontRole role);
+
+#endif
