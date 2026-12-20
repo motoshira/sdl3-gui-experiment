@@ -12,19 +12,26 @@
 #define FONT_MAX_CANDIDATES 8
 #define FONT_MAX_FALLBACKS 4
 #define FONT_PATH_MAX 256
-#define TEXT_FONT_CACHE_MAX 32
+#define TEXT_FONT_CACHE_MAX 48
 #define TEXT_OBJ_CACHE_MAX 256
 
 typedef enum {
     FONT_UI = 0,
-    FONT_MONO = 1,
-    FONT_ROLE_COUNT = 2
+    FONT_UI_BOLD = 1,
+    FONT_MONO = 2,
+    FONT_ROLE_COUNT = 3
 } FontRole;
 
 typedef struct {
-    char primary[FONT_MAX_CANDIDATES][FONT_PATH_MAX];
+    char path[FONT_PATH_MAX];
+    int face;
+    bool bold;
+} FontSource;
+
+typedef struct {
+    FontSource primary[FONT_MAX_CANDIDATES];
     int primary_count;
-    char fallbacks[FONT_MAX_CANDIDATES][FONT_PATH_MAX];
+    FontSource fallbacks[FONT_MAX_CANDIDATES];
     int fallback_count;
 } FontFamilySpec;
 

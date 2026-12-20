@@ -23,11 +23,11 @@ The application provides a tool-style global navigation shell switching between 
 - **Exit criteria**: Builds cleanly with zero warnings; renders crisp geometric shapes plus mixed Latin and Japanese text (UI + Mono) at native HiDPI; `--capture` produces a verified BMP image.
 
 ### M1 — UI Runtime, Global Navigation & Overview Cards
-- [ ] Immediate-mode `Ui` runtime with 2-pass Flex-like layout (Row/Column, padding, gap, grow, scroll) and ID-keyed transient state.
-- [ ] Semantic Light / Dark theme tokens and MVP `AppState` / `app_dispatch` / `Views` split.
-- [ ] Global navigation sidebar + header bar + keyboard shortcuts (`Cmd/Ctrl+1..5`, theme toggle).
-- [ ] **Overview & Cards** view with simple card components, badges, and interactive buttons/toggles.
-- **Exit criteria**: Responsive window resizing, smooth theme switch, keyboard navigation, and verified captures for both Light and Dark themes.
+- [x] Immediate-mode `Ui` runtime with 4-pass Flex-like layout (Row/Column, padding, gap, grow, scroll) and ID-keyed transient state.
+- [x] Semantic Light / Dark theme tokens (plus Comfortable / Compact density) and MVP `AppState` / `app_state_dispatch` / `Views` split.
+- [x] Global navigation sidebar (expand/collapse) + header bar + status bar + keyboard shortcuts (`Cmd/Ctrl+1..5`, `T`, `B`).
+- [x] **Overview & Cards** view with KPI summaries, filterable project cards, progress bars, interactive buttons, and toggles.
+- **Exit criteria**: Responsive window resizing, smooth theme switch, keyboard navigation, and verified captures for Dark, Light, and Compact modes.
 
 ### M2 — Typography & Japanese IME Input
 - [ ] Full UTF-8 text editing widget (caret movement, mouse click-to-position via `TTF_GetTextSubStringForPoint`, drag/Shift selection, clipboard copy/paste).

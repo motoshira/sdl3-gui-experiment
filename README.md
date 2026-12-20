@@ -35,9 +35,17 @@ To use a custom font configuration:
 Render a frame offscreen and save it as a BMP image (useful for automated visual inspection):
 
 ```sh
-./build/sdl3-gui --capture captures/m0.bmp
-./build/sdl3-gui --capture captures/m0.bmp --size 1440x900 --fonts config/fonts.json
+./build/sdl3-gui --capture captures/m1_dark.bmp
+./build/sdl3-gui --capture captures/m1_light.bmp --light --route overview
+./build/sdl3-gui --capture captures/m1_compact.bmp --dark --compact-nav --compact-density --size 1280x800
 ```
+
+## Keyboard Shortcuts
+
+- `Cmd/Ctrl + 1..5` (or `1..5`): Switch workspace view
+- `Cmd/Ctrl + T` (or `T`): Toggle Light / Dark theme
+- `Cmd/Ctrl + B` (or `B`): Toggle compact navigation sidebar
+- `Esc`: Quit
 
 ## Font Configuration
 

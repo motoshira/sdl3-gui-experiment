@@ -75,23 +75,24 @@ This document defines the architecture of `sdl3-gui-experiment`. The design borr
 ```json
 {
   "ui": {
-    "primary": "/System/Library/Fonts/SFNS.ttf",
-    "fallbacks": [
-      "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"
-    ]
+    "primary": [{ "path": "/System/Library/Fonts/HelveticaNeue.ttc", "face": 10 }],
+    "fallbacks": ["/System/Library/Fonts/ヒラギノ角ゴシック W5.ttc"]
+  },
+  "ui_bold": {
+    "primary": [{ "path": "/System/Library/Fonts/HelveticaNeue.ttc", "face": 1 }],
+    "fallbacks": ["/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc"]
   },
   "mono": {
-    "primary": "/System/Library/Fonts/SFNSMono.ttf",
-    "fallbacks": [
-      "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"
-    ]
+    "primary": [{ "path": "/System/Library/Fonts/Menlo.ttc", "face": 0 }],
+    "fallbacks": ["/System/Library/Fonts/ヒラギノ角ゴシック W5.ttc"]
   }
 }
 ```
 
-- `ui`: Proportional sans-serif family for navigation, cards, labels, tables, and prose.
-- `mono`: Monospace family for numeric readouts, code/shortcut badges, and structured data.
-- Both `primary` and each item in `fallbacks` are file paths; `primary` may also be specified as an array of candidate paths (first readable file wins) to ease cross-platform setups.
+- `ui`: Medium-weight proportional sans-serif family for body text, navigation, and controls.
+- `ui_bold`: Bold/semibold proportional family for titles, section headings, active nav items, and primary buttons (optional; synthesized via `TTF_STYLE_BOLD` if omitted).
+- `mono`: Monospace family for numeric readouts, shortcut hints, and structured data.
+- Each entry in `primary` or `fallbacks` may be either a plain path string or an object `{ "path": "...", "face": N, "bold": true/false }` for `.ttc` face selection. Candidate arrays are tried in order so OS differences stay isolated in JSON.
 
 ## Future Exploration: `SDL_GPU` & Custom Shaders (TODO)
 

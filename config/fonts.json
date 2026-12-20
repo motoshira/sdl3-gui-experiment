@@ -1,21 +1,34 @@
 {
   "ui": {
     "primary": [
-      "/System/Library/Fonts/SFNS.ttf",
-      "/System/Library/Fonts/HelveticaNeue.ttc"
+      { "path": "/System/Library/Fonts/HelveticaNeue.ttc", "face": 10 },
+      "/System/Library/Fonts/SFNS.ttf"
     ],
     "fallbacks": [
-      "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+      "/System/Library/Fonts/ヒラギノ角ゴシック W5.ttc",
+      "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
+      "/System/Library/Fonts/Hiragino Sans GB.ttc"
+    ]
+  },
+  "ui_bold": {
+    "primary": [
+      { "path": "/System/Library/Fonts/HelveticaNeue.ttc", "face": 1 },
+      { "path": "/System/Library/Fonts/Avenir Next.ttc", "face": 2 },
+      { "path": "/System/Library/Fonts/SFNS.ttf", "bold": true }
+    ],
+    "fallbacks": [
+      "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc",
+      "/System/Library/Fonts/ヒラギノ角ゴシック W5.ttc",
       "/System/Library/Fonts/Hiragino Sans GB.ttc"
     ]
   },
   "mono": {
     "primary": [
-      "/System/Library/Fonts/SFNSMono.ttf",
-      "/System/Library/Fonts/Menlo.ttc"
+      { "path": "/System/Library/Fonts/Menlo.ttc", "face": 0 },
+      "/System/Library/Fonts/SFNSMono.ttf"
     ],
     "fallbacks": [
-      "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+      "/System/Library/Fonts/ヒラギノ角ゴシック W5.ttc",
       "/System/Library/Fonts/Hiragino Sans GB.ttc"
     ]
   }

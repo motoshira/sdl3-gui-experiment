@@ -1,0 +1,161 @@
+#ifndef UI_UI_H
+#define UI_UI_H
+
+#include "gfx/canvas.h"
+#include "gfx/text.h"
+#include "ui/theme.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define UI_MAX_NODES 1024
+#define UI_MAX_STACK 64
+#define UI_MAX_STATES 512
+#define UI_STR_ARENA_CAP 32768
+
+typedef enum {
+    UI_DIR_COL = 0,
+    UI_DIR_ROW = 1
+} UiDir;
+
+typedef enum {
+    UI_SIZE_FIT = 0,
+    UI_SIZE_FIXED = 1,
+    UI_SIZE_GROW = 2
+} UiSizeKind;
+
+typedef struct {
+    UiSizeKind kind;
+    float value; /* px for FIXED, weight for GROW */
+    float min_val;
+} UiSize;
+
+static inline UiSize ui_fit(void) { return (UiSize){UI_SIZE_FIT, 0.0f, 0.0f}; }
+static inline UiSize ui_px(float px) { return (UiSize){UI_SIZE_FIXED, px, 0.0f}; }
+static inline UiSize ui_grow(float weight) { return (UiSize){UI_SIZE_GROW, weight > 0.0f ? weight : 1.0f, 0.0f}; }
+static inline UiSize ui_grow_min(float weight, float min_px) {
+    return (UiSize){UI_SIZE_GROW, weight > 0.0f ? weight : 1.0f, min_px};
+}
+
+typedef enum {
+    UI_ALIGN_START = 0,
+    UI_ALIGN_CENTER = 1,
+    UI_ALIGN_END = 2,
+    UI_ALIGN_STRETCH = 3
+} UiAlign;
+
+typedef struct {
+    float l, t, r, b;
+} UiPad;
+
+static inline UiPad ui_pad_all(float p) { return (UiPad){p, p, p, p}; }
+static inline UiPad ui_pad_xy(float x, float y) { return (UiPad){x, y, x, y}; }
+static inline UiPad ui_pad_ltrb(float l, float t, float r, float b) { return (UiPad){l, t, r, b}; }
+
+typedef enum {
+    UI_BTN_PRIMARY = 0,
+    UI_BTN_SECONDARY = 1,
+    UI_BTN_GHOST = 2,
+    UI_BTN_NAV = 3
+} UiButtonKind;
+
+typedef struct {
+    UiDir dir;
+    UiSize w;
+    UiSize h;
+    UiPad pad;
+    float gap;
+    UiAlign cross_align;
+    Color bg;
+    Color border;
+    float border_w;
+    float radius;
+    float shadow_elevation;
+    bool scroll_y;
+    const char *id; /* Required when scroll_y is true */
+} UiBoxSpec;
+
+typedef struct {
+    float mouse_x;
+    float mouse_y;
+    bool mouse_inside;
+    bool mouse_down;
+    bool mouse_pressed;
+    bool mouse_released;
+    float wheel_y; /* Positive scrolls down */
+    float dt;
+    float viewport_w;
+    float viewport_h;
+    float dpi_scale;
+} UiInput;
+
+typedef struct {
+    uint64_t id;
+    SDL_FRect rect;
+    SDL_FRect clip;
+    float hover_t;
+    float active_t;
+    float value_t;
+    float scroll_y;
+    float scroll_target_y;
+    float content_h;
+    uint64_t last_frame;
+    bool initialized;
+} UiWidgetState;
+
+typedef struct UiNode UiNode;
+
+typedef struct Ui {
+    Canvas *cv;
+    TextEngine *te;
+    UiTheme theme;
+    UiInput in;
+    bool shadows_enabled;
+    bool want_pointer_cursor;
+    uint64_t frame;
+
+    UiNode *nodes;
+    int node_count;
+    int parent_stack[UI_MAX_STACK];
+    int parent_depth;
+
+    uint64_t id_stack[UI_MAX_STACK];
+    int id_depth;
+
+    UiWidgetState states[UI_MAX_STATES];
+
+    char str_arena[UI_STR_ARENA_CAP];
+    size_t str_used;
+} Ui;
+
+bool ui_init(Ui *ui, Canvas *cv, TextEngine *te);
+void ui_free(Ui *ui);
+
+void ui_begin(Ui *ui, const UiInput *in, const UiTheme *theme, bool shadows_enabled);
+void ui_end(Ui *ui);
+
+void ui_push_id(Ui *ui, const char *scope);
+void ui_pop_id(Ui *ui);
+
+/* Containers */
+void ui_box_begin(Ui *ui, const UiBoxSpec *spec);
+void ui_box_end(Ui *ui);
+
+void ui_row_begin(Ui *ui, UiSize w, UiSize h, float gap, UiAlign cross_align);
+void ui_col_begin(Ui *ui, UiSize w, UiSize h, float gap, UiAlign cross_align);
+void ui_card_begin(Ui *ui, UiSize w, UiSize h);
+void ui_scroll_begin(Ui *ui, const char *id, UiSize w, UiSize h, UiPad pad, float gap);
+
+/* Leaf widgets */
+void ui_spacer(Ui *ui, UiSize w, UiSize h);
+void ui_divider(Ui *ui, bool vertical);
+void ui_label(Ui *ui, FontRole role, float size_dp, Color color, bool wrap, const char *text);
+void ui_badge(Ui *ui, const char *text, Color bg, Color fg, bool with_dot, Color dot_color);
+void ui_progress(Ui *ui, float ratio, float height_dp, Color fill_color);
+
+/* Interactive widgets (return true when triggered) */
+bool ui_button(Ui *ui, const char *id, const char *label, UiButtonKind kind, bool selected, const char *shortcut, UiSize w);
+bool ui_toggle(Ui *ui, const char *id, const char *label, const char *description, bool value);
+
+#endif

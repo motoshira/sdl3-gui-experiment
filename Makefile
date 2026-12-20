@@ -20,7 +20,8 @@ run: $(BIN)
 
 capture: $(BIN)
 	@mkdir -p captures
-	./$(BIN) --capture captures/m0.bmp
+	./$(BIN) --capture captures/m1_dark.bmp --dark
+	./$(BIN) --capture captures/m1_light.bmp --light
 
 clean:
 	rm -rf build

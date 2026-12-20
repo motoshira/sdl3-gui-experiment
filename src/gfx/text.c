@@ -15,38 +15,70 @@ static void copy_str(char *dst, size_t cap, const char *src) {
     snprintf(dst, cap, "%s", src);
 }
 
-static bool load_path_list(const JsonValue *v, char out[FONT_MAX_CANDIDATES][FONT_PATH_MAX], int *out_count) {
-    *out_count = 0;
-    if (!v) return true;
+static bool parse_font_source(const JsonValue *v, FontSource *out) {
+    memset(out, 0, sizeof *out);
+    if (!v) return false;
     if (v->type == JSON_STRING) {
-        copy_str(out[0], FONT_PATH_MAX, v->as.string.data);
-        *out_count = 1;
-        return true;
+        copy_str(out->path, FONT_PATH_MAX, v->as.string.data);
+        return out->path[0] != '\0';
     }
-    if (v->type == JSON_ARRAY) {
-        for (size_t i = 0; i < v->as.array.len && *out_count < FONT_MAX_CANDIDATES; i++) {
-            const char *s = json_as_string(v->as.array.items[i]);
-            if (!s) return false;
-            copy_str(out[(*out_count)++], FONT_PATH_MAX, s);
+    if (v->type == JSON_OBJECT) {
+        const char *path = json_as_string(json_obj_get(v, "path"));
+        if (!path || path[0] == '\0') return false;
+        copy_str(out->path, FONT_PATH_MAX, path);
+
+        const JsonValue *face = json_obj_get(v, "face");
+        if (face) {
+            if (face->type != JSON_NUMBER) return false;
+            out->face = (int)lround(face->as.number);
+            if (out->face < 0) out->face = 0;
+        }
+        const JsonValue *bold = json_obj_get(v, "bold");
+        if (bold) {
+            if (bold->type != JSON_BOOL) return false;
+            out->bold = bold->as.boolean;
         }
         return true;
     }
     return false;
 }
 
-static bool load_family(const JsonValue *root, const char *key, FontFamilySpec *spec, char *err, size_t err_cap) {
+static bool load_source_list(const JsonValue *v, FontSource out[FONT_MAX_CANDIDATES], int *out_count) {
+    *out_count = 0;
+    if (!v) return true;
+    if (v->type == JSON_STRING || v->type == JSON_OBJECT) {
+        if (!parse_font_source(v, &out[0])) return false;
+        *out_count = 1;
+        return true;
+    }
+    if (v->type == JSON_ARRAY) {
+        for (size_t i = 0; i < v->as.array.len && *out_count < FONT_MAX_CANDIDATES; i++) {
+            if (!parse_font_source(v->as.array.items[i], &out[*out_count])) return false;
+            (*out_count)++;
+        }
+        return true;
+    }
+    return false;
+}
+
+static bool load_family(const JsonValue *root, const char *key, bool required, FontFamilySpec *spec, char *err, size_t err_cap) {
     const JsonValue *obj = json_obj_get(root, key);
-    if (!obj || obj->type != JSON_OBJECT) {
+    if (!obj) {
+        if (!required) return true;
         snprintf(err, err_cap, "missing object '%s' in font config", key);
         return false;
     }
+    if (obj->type != JSON_OBJECT) {
+        snprintf(err, err_cap, "expected object '%s' in font config", key);
+        return false;
+    }
     const JsonValue *primary = json_obj_get(obj, "primary");
-    if (!primary || !load_path_list(primary, spec->primary, &spec->primary_count) || spec->primary_count == 0) {
+    if (!primary || !load_source_list(primary, spec->primary, &spec->primary_count) || spec->primary_count == 0) {
         snprintf(err, err_cap, "invalid or empty '%s.primary' in font config", key);
         return false;
     }
     const JsonValue *fallbacks = json_obj_get(obj, "fallbacks");
-    if (fallbacks && !load_path_list(fallbacks, spec->fallbacks, &spec->fallback_count)) {
+    if (fallbacks && !load_source_list(fallbacks, spec->fallbacks, &spec->fallback_count)) {
         snprintf(err, err_cap, "invalid '%s.fallbacks' in font config", key);
         return false;
     }
@@ -66,10 +98,38 @@ bool font_config_load(FontConfig *cfg, const char *json_path, char *err, size_t 
         snprintf(err, err_cap, "font config root must be a JSON object");
         return false;
     }
-    bool ok = load_family(root, "ui", &cfg->families[FONT_UI], err, err_cap) &&
-              load_family(root, "mono", &cfg->families[FONT_MONO], err, err_cap);
+    bool ok = load_family(root, "ui", true, &cfg->families[FONT_UI], err, err_cap) &&
+              load_family(root, "ui_bold", false, &cfg->families[FONT_UI_BOLD], err, err_cap) &&
+              load_family(root, "mono", true, &cfg->families[FONT_MONO], err, err_cap);
     json_free(root);
+
+    /* If ui_bold is omitted, synthesize it from ui with TTF_STYLE_BOLD. */
+    if (ok && cfg->families[FONT_UI_BOLD].primary_count == 0) {
+        cfg->families[FONT_UI_BOLD] = cfg->families[FONT_UI];
+        for (int i = 0; i < cfg->families[FONT_UI_BOLD].primary_count; i++) {
+            cfg->families[FONT_UI_BOLD].primary[i].bold = true;
+        }
+        for (int i = 0; i < cfg->families[FONT_UI_BOLD].fallback_count; i++) {
+            cfg->families[FONT_UI_BOLD].fallbacks[i].bold = true;
+        }
+    }
     return ok;
+}
+
+static TTF_Font *open_font_source(const FontSource *src, int px_size) {
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (!props) return NULL;
+    SDL_SetStringProperty(props, TTF_PROP_FONT_CREATE_FILENAME_STRING, src->path);
+    SDL_SetFloatProperty(props, TTF_PROP_FONT_CREATE_SIZE_FLOAT, (float)px_size);
+    if (src->face > 0) {
+        SDL_SetNumberProperty(props, TTF_PROP_FONT_CREATE_FACE_NUMBER, src->face);
+    }
+    TTF_Font *font = TTF_OpenFontWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (font && src->bold) {
+        TTF_SetFontStyle(font, TTF_STYLE_BOLD);
+    }
+    return font;
 }
 
 static void clear_caches(TextEngine *te) {
@@ -109,18 +169,17 @@ static TTF_Font *get_font(TextEngine *te, FontRole role, int px_size) {
         }
     }
     if (slot_idx < 0) {
-        /* Evict slot 0 if cache fills up */
         slot_idx = 0;
         clear_caches(te);
     }
 
     const FontFamilySpec *spec = &te->config.families[role];
     TTF_Font *primary = NULL;
-    const char *used_primary = NULL;
+    const FontSource *used_primary = NULL;
     for (int i = 0; i < spec->primary_count; i++) {
-        primary = TTF_OpenFont(spec->primary[i], (float)px_size);
+        primary = open_font_source(&spec->primary[i], px_size);
         if (primary) {
-            used_primary = spec->primary[i];
+            used_primary = &spec->primary[i];
             break;
         }
     }
@@ -134,16 +193,20 @@ static TTF_Font *get_font(TextEngine *te, FontRole role, int px_size) {
     slot->fallback_count = 0;
 
     if (te->resolved_primary[role][0] == '\0' && used_primary) {
-        copy_str(te->resolved_primary[role], FONT_PATH_MAX, used_primary);
+        if (used_primary->face > 0) {
+            snprintf(te->resolved_primary[role], FONT_PATH_MAX, "%s#%d", used_primary->path, used_primary->face);
+        } else {
+            copy_str(te->resolved_primary[role], FONT_PATH_MAX, used_primary->path);
+        }
     }
 
     for (int i = 0; i < spec->fallback_count && slot->fallback_count < FONT_MAX_FALLBACKS; i++) {
-        TTF_Font *fb = TTF_OpenFont(spec->fallbacks[i], (float)px_size);
+        TTF_Font *fb = open_font_source(&spec->fallbacks[i], px_size);
         if (fb) {
             if (TTF_AddFallbackFont(primary, fb)) {
                 slot->fallbacks[slot->fallback_count++] = fb;
                 if (te->resolved_fallback[role][0] == '\0') {
-                    copy_str(te->resolved_fallback[role], FONT_PATH_MAX, spec->fallbacks[i]);
+                    copy_str(te->resolved_fallback[role], FONT_PATH_MAX, spec->fallbacks[i].path);
                 }
             } else {
                 TTF_CloseFont(fb);
@@ -165,9 +228,13 @@ bool text_init(TextEngine *te, SDL_Renderer *ren, const FontConfig *cfg, float d
         return false;
     }
 
-    /* Validate that both UI and Mono primary fonts can be opened */
     if (!get_font(te, FONT_UI, (int)lroundf(14.0f * te->scale))) {
         snprintf(err, err_cap, "failed to open any UI primary font: %s", SDL_GetError());
+        text_destroy(te);
+        return false;
+    }
+    if (!get_font(te, FONT_UI_BOLD, (int)lroundf(14.0f * te->scale))) {
+        snprintf(err, err_cap, "failed to open any UI bold font: %s", SDL_GetError());
         text_destroy(te);
         return false;
     }
