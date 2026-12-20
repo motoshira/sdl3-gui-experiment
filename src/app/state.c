@@ -6,7 +6,7 @@
 static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
     {
         .id = "card_layout",
-        .title = "Flex Layout Engine / レイアウト基盤",
+        .title = "Flex Layout Engine",
         .summary = "4-pass width/height resolution with wrapping text, equal-width rows, and nested scroll regions.",
         .tag = "M1",
         .status = CARD_STATUS_ACTIVE,
@@ -15,7 +15,7 @@ static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
     },
     {
         .id = "card_fonts",
-        .title = "JSON Font Fallback / 欧文・日本語フォント",
+        .title = "JSON Font Fallback",
         .summary = "Loads primary Latin and fallback Japanese faces via TTF_AddFallbackFont without OS-hardcoded paths.",
         .tag = "M0",
         .status = CARD_STATUS_READY,
@@ -24,7 +24,7 @@ static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
     },
     {
         .id = "card_ime",
-        .title = "Japanese IME Composition / 日本語入力検証",
+        .title = "Japanese IME Composition",
         .summary = "Preedit underline rendering, caret hit-testing via TTF_GetTextSubStringForPoint, and candidate rect sync.",
         .tag = "M2",
         .status = CARD_STATUS_WARNING,
@@ -33,7 +33,7 @@ static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
     },
     {
         .id = "card_table",
-        .title = "Virtual Data Table / テーブルコンポーネント",
+        .title = "Virtual Data Table",
         .summary = "Sticky column header, right-aligned numeric columns, click-to-sort, and smooth wheel scrolling.",
         .tag = "M3",
         .status = CARD_STATUS_ACTIVE,
@@ -42,7 +42,7 @@ static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
     },
     {
         .id = "card_charts",
-        .title = "Vector Chart Canvas / ベクターチャート",
+        .title = "Vector Chart Canvas",
         .summary = "Anti-aliased polylines, area fills, grid ticks, and hover tooltips rendered via SDL_RenderGeometry.",
         .tag = "M3",
         .status = CARD_STATUS_ACTIVE,
@@ -51,7 +51,7 @@ static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
     },
     {
         .id = "card_gpu",
-        .title = "SDL_GPU Shader Backend / カスタムシェーダ",
+        .title = "SDL_GPU Shader Backend",
         .summary = "Future exploration: analytic SDF rounded rectangles, soft drop shadows, and backdrop blur.",
         .tag = "TODO",
         .status = CARD_STATUS_WARNING,
@@ -60,18 +60,48 @@ static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
     }
 };
 
+static const char *const DEFAULT_TYPO_TITLE = "SDL3_ttf 日本語IME入力と欧文フォールバック検証";
+static const char *const DEFAULT_TYPO_MONO = "git commit -m \"feat(ime): 日本語変換とカーソル追従\"";
+static const char *const DEFAULT_TYPO_NOTES =
+    "日本語とEnglishが混在する複数行テキストの編集テストです。\n"
+    "Click anywhere to move the caret, drag or Shift+Arrow to select, and press Cmd/Ctrl+C/V for clipboard.\n"
+    "変換中の未確定文字列（preedit）は下線とアクティブ文節ハイライトで表示されます。";
+
 void action_queue_clear(ActionQueue *q) {
     q->count = 0;
+    q->str_used = 0;
 }
 
 void action_queue_push(ActionQueue *q, AppActionKind kind, int param) {
     if (q->count < APP_MAX_ACTIONS) {
-        q->items[q->count++] = (AppAction){.kind = kind, .param = param};
+        q->items[q->count++] = (AppAction){.kind = kind, .param = param, .text = NULL};
     }
+}
+
+void action_queue_push_text(ActionQueue *q, AppActionKind kind, int param, const char *text) {
+    if (q->count >= APP_MAX_ACTIONS) return;
+    const char *stored = "";
+    if (text && text[0] != '\0') {
+        size_t len = strlen(text) + 1;
+        if (q->str_used + len <= APP_ACTION_STR_CAP) {
+            char *dst = q->str_pool + q->str_used;
+            memcpy(dst, text, len);
+            q->str_used += len;
+            stored = dst;
+        }
+    }
+    q->items[q->count++] = (AppAction){.kind = kind, .param = param, .text = stored};
 }
 
 static void set_log(AppState *st, const char *msg) {
     snprintf(st->last_event, sizeof st->last_event, "%s", msg);
+}
+
+static void reset_typo_defaults(AppState *st) {
+    snprintf(st->typo_title, sizeof st->typo_title, "%s", DEFAULT_TYPO_TITLE);
+    snprintf(st->typo_mono, sizeof st->typo_mono, "%s", DEFAULT_TYPO_MONO);
+    snprintf(st->typo_notes, sizeof st->typo_notes, "%s", DEFAULT_TYPO_NOTES);
+    st->typo_narrow_wrap = false;
 }
 
 void app_state_init(AppState *st, bool dark_theme) {
@@ -84,6 +114,7 @@ void app_state_init(AppState *st, bool dark_theme) {
     st->auto_sync = true;
     st->filter = FILTER_ALL;
     memcpy(st->cards, DEFAULT_CARDS, sizeof st->cards);
+    reset_typo_defaults(st);
     set_log(st, "Ready — Use 1-5 to switch views, T for theme, B for sidebar");
 }
 
@@ -163,6 +194,31 @@ void app_state_dispatch(AppState *st, const AppAction *act) {
         st->filter = FILTER_ALL;
         memcpy(st->cards, DEFAULT_CARDS, sizeof st->cards);
         set_log(st, "Reset overview cards to default state");
+        break;
+
+    case ACT_SET_TEXT: {
+        const char *val = act->text ? act->text : "";
+        if (act->param == TEXT_FIELD_TITLE) {
+            snprintf(st->typo_title, sizeof st->typo_title, "%s", val);
+            set_log(st, "Updated UI single-line text field");
+        } else if (act->param == TEXT_FIELD_MONO) {
+            snprintf(st->typo_mono, sizeof st->typo_mono, "%s", val);
+            set_log(st, "Updated Mono single-line text field");
+        } else if (act->param == TEXT_FIELD_NOTES) {
+            snprintf(st->typo_notes, sizeof st->typo_notes, "%s", val);
+            set_log(st, "Updated multi-line IME notes field");
+        }
+        break;
+    }
+
+    case ACT_TOGGLE_TYPO_WRAP:
+        st->typo_narrow_wrap = !st->typo_narrow_wrap;
+        set_log(st, st->typo_narrow_wrap ? "Wrap width: Narrow (320dp)" : "Wrap width: Fluid");
+        break;
+
+    case ACT_RESET_TYPOGRAPHY:
+        reset_typo_defaults(st);
+        set_log(st, "Reset typography & IME sample fields");
         break;
 
     case ACT_NONE:

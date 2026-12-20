@@ -68,7 +68,7 @@ static void render_sidebar(Ui *ui, const AppState *st, ActionQueue *actions) {
         if (!compact) {
             ui_col_begin(ui, ui_grow(1.0f), ui_fit(), 1.0f, UI_ALIGN_START);
             ui_label(ui, FONT_UI_BOLD, 14.5f, th->text, false, "SDL3 GUI Lab");
-            ui_label(ui, FONT_MONO, 10.5f, th->text_muted, false, "M1 Runtime");
+            ui_label(ui, FONT_MONO, 10.5f, th->text_muted, false, "M2 Typography");
             ui_box_end(ui);
         } else {
             ui_spacer(ui, ui_grow(1.0f), ui_px(1.0f));
@@ -186,6 +186,8 @@ void app_view_render(Ui *ui, const AppState *st, const AppFrameStats *stats, Act
             {
                 if (st->route == ROUTE_OVERVIEW) {
                     view_overview_render(ui, st, actions);
+                } else if (st->route == ROUTE_TYPOGRAPHY) {
+                    view_typography_render(ui, st, actions);
                 } else {
                     render_placeholder_view(ui, st->route, actions);
                 }

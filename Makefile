@@ -22,6 +22,8 @@ capture: $(BIN)
 	@mkdir -p captures
 	./$(BIN) --capture captures/m1_dark.bmp --dark
 	./$(BIN) --capture captures/m1_light.bmp --light
+	./$(BIN) --capture captures/m2_typography_dark.bmp --dark --route typography --size 1280x960
+	./$(BIN) --capture captures/m2_typography_light.bmp --light --route typography --size 1280x960
 
 clean:
 	rm -rf build

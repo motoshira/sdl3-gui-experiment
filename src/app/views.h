@@ -14,5 +14,6 @@ typedef struct {
 
 void app_view_render(Ui *ui, const AppState *st, const AppFrameStats *stats, ActionQueue *actions);
 void view_overview_render(Ui *ui, const AppState *st, ActionQueue *actions);
+void view_typography_render(Ui *ui, const AppState *st, ActionQueue *actions);
 
 #endif

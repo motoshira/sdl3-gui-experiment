@@ -40,7 +40,8 @@ typedef struct {
 
     SDL_Cursor *cursor_default;
     SDL_Cursor *cursor_pointer;
-    bool using_pointer;
+    SDL_Cursor *cursor_text;
+    int active_cursor; /* 0=default, 1=pointer, 2=text */
 
     /* Per-frame normalized input */
     float mouse_x;
@@ -49,7 +50,20 @@ typedef struct {
     bool mouse_down;
     bool mouse_pressed;
     bool mouse_released;
+    int mouse_clicks;
     float wheel_y;
+
+    UiKeyEvent keys[UI_MAX_KEYS];
+    int key_count;
+    char text_input[UI_TEXT_INPUT_CAP];
+    bool ime_editing;
+    char ime_text[UI_IME_PREEDIT_CAP];
+    int ime_start;
+    int ime_length;
+
+    bool text_input_active;
+    SDL_Rect last_ime_rect;
+    int last_ime_cursor;
 
     Uint64 last_ns;
     int frames;
@@ -120,12 +134,22 @@ static void render_frame(App *a, float logical_w, float logical_h, float scale, 
         .mouse_down = a->mouse_down,
         .mouse_pressed = a->mouse_pressed,
         .mouse_released = a->mouse_released,
+        .mouse_clicks = a->mouse_clicks,
         .wheel_y = a->wheel_y,
         .dt = dt,
         .viewport_w = logical_w,
         .viewport_h = logical_h,
         .dpi_scale = scale,
+        .key_count = a->key_count,
+        .ime_editing = a->ime_editing,
+        .ime_start = a->ime_start,
+        .ime_length = a->ime_length,
     };
+    if (a->key_count > 0) {
+        memcpy(in.keys, a->keys, (size_t)a->key_count * sizeof(UiKeyEvent));
+    }
+    snprintf(in.text_input, sizeof in.text_input, "%s", a->text_input);
+    snprintf(in.ime_text, sizeof in.ime_text, "%s", a->ime_text);
 
     a->stats.viewport_w = logical_w;
     a->stats.viewport_h = logical_h;
@@ -146,15 +170,54 @@ static void render_frame(App *a, float logical_w, float logical_h, float scale, 
         app_state_dispatch(&a->state, &view_actions.items[i]);
     }
 
-    if (a->ui.want_pointer_cursor != a->using_pointer) {
-        a->using_pointer = a->ui.want_pointer_cursor;
-        SDL_SetCursor(a->using_pointer ? a->cursor_pointer : a->cursor_default);
+    int want_cursor = a->ui.want_text_cursor ? 2 : (a->ui.want_pointer_cursor ? 1 : 0);
+    if (want_cursor != a->active_cursor) {
+        a->active_cursor = want_cursor;
+        SDL_Cursor *c = (want_cursor == 2) ? a->cursor_text
+                      : (want_cursor == 1) ? a->cursor_pointer
+                                           : a->cursor_default;
+        SDL_SetCursor(c);
+    }
+
+    /* Sync SDL text input & IME candidate window area */
+    if (a->ui.want_text_input && !a->text_input_active) {
+        SDL_StartTextInput(a->win);
+        a->text_input_active = true;
+        a->last_ime_rect = (SDL_Rect){0, 0, 0, 0};
+        a->last_ime_cursor = -1;
+    } else if (!a->ui.want_text_input && a->text_input_active) {
+        SDL_StopTextInput(a->win);
+        a->text_input_active = false;
+        a->ime_editing = false;
+        a->ime_text[0] = '\0';
+        a->ime_start = 0;
+        a->ime_length = 0;
+    }
+
+    if (a->text_input_active) {
+        SDL_Rect r = {
+            .x = (int)lroundf(a->ui.ime_rect.x),
+            .y = (int)lroundf(a->ui.ime_rect.y),
+            .w = (int)lroundf(SDL_max(1.0f, a->ui.ime_rect.w)),
+            .h = (int)lroundf(SDL_max(1.0f, a->ui.ime_rect.h))
+        };
+        int cursor_x = (int)lroundf(a->ui.ime_cursor_x);
+        if (r.x != a->last_ime_rect.x || r.y != a->last_ime_rect.y ||
+            r.w != a->last_ime_rect.w || r.h != a->last_ime_rect.h ||
+            cursor_x != a->last_ime_cursor) {
+            SDL_SetTextInputArea(a->win, &r, cursor_x);
+            a->last_ime_rect = r;
+            a->last_ime_cursor = cursor_x;
+        }
     }
 
     /* Reset single-frame edge triggers */
     a->mouse_pressed = false;
     a->mouse_released = false;
+    a->mouse_clicks = 0;
     a->wheel_y = 0.0f;
+    a->key_count = 0;
+    a->text_input[0] = '\0';
 }
 
 static bool run_capture(App *a, const CliArgs *cli) {
@@ -246,6 +309,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
 
     a->cursor_default = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
     a->cursor_pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+    a->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
 
     if (cli.capture_path) {
         return run_capture(a, &cli) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
@@ -255,9 +319,41 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
     return SDL_APP_CONTINUE;
 }
 
-static bool handle_shortcut(App *a, SDL_Keycode k, SDL_Keymod mod) {
+static UiKey translate_key(SDL_Keycode k) {
+    switch (k) {
+    case SDLK_LEFT:      return UI_KEY_LEFT;
+    case SDLK_RIGHT:     return UI_KEY_RIGHT;
+    case SDLK_UP:        return UI_KEY_UP;
+    case SDLK_DOWN:      return UI_KEY_DOWN;
+    case SDLK_HOME:      return UI_KEY_HOME;
+    case SDLK_END:       return UI_KEY_END;
+    case SDLK_BACKSPACE: return UI_KEY_BACKSPACE;
+    case SDLK_DELETE:    return UI_KEY_DELETE;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:  return UI_KEY_ENTER;
+    case SDLK_ESCAPE:    return UI_KEY_ESCAPE;
+    case SDLK_TAB:       return UI_KEY_TAB;
+    case SDLK_A:         return UI_KEY_A;
+    case SDLK_C:         return UI_KEY_C;
+    case SDLK_V:         return UI_KEY_V;
+    case SDLK_X:         return UI_KEY_X;
+    default:             return UI_KEY_NONE;
+    }
+}
+
+static uint32_t translate_mods(SDL_Keymod mod) {
+    uint32_t m = 0;
+    if (mod & SDL_KMOD_SHIFT) m |= UI_MOD_SHIFT;
+    if (mod & SDL_KMOD_CTRL)  m |= UI_MOD_CTRL;
+    if (mod & SDL_KMOD_ALT)   m |= UI_MOD_ALT;
+    if (mod & SDL_KMOD_GUI)   m |= UI_MOD_GUI;
+    if (mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) m |= UI_MOD_PRIMARY;
+    return m;
+}
+
+static bool handle_shortcut(App *a, SDL_Keycode k, SDL_Keymod mod, bool allow_unmodified) {
     bool primary_mod = (mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) != 0;
-    bool no_mod = (mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) == 0;
+    bool no_mod = allow_unmodified && ((mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) == 0);
 
     if (primary_mod || no_mod) {
         if (k >= SDLK_1 && k < SDLK_1 + ROUTE_COUNT) {
@@ -284,10 +380,56 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e) {
 
     case SDL_EVENT_KEY_DOWN: {
         SDL_Keycode k = e->key.key;
-        if (k == SDLK_ESCAPE) return SDL_APP_SUCCESS;
-        if (!e->key.repeat) {
-            handle_shortcut(a, k, e->key.mod);
+        SDL_Keymod mod = e->key.mod;
+        bool has_focus = ui_has_focus(&a->ui);
+
+        if (!has_focus) {
+            if (k == SDLK_ESCAPE) return SDL_APP_SUCCESS;
+            if (!e->key.repeat) {
+                handle_shortcut(a, k, mod, true);
+            }
+            break;
         }
+
+        /* When text input is focused, keep Cmd/Ctrl shortcuts active, disable unmodified 1..5/T/B. */
+        if (!e->key.repeat && !a->ime_editing && handle_shortcut(a, k, mod, false)) {
+            break;
+        }
+
+        /* While IME is actively composing, let the OS IME consume navigation/editing keys. */
+        if (!a->ime_editing) {
+            UiKey uk = translate_key(k);
+            if (uk != UI_KEY_NONE && a->key_count < UI_MAX_KEYS) {
+                a->keys[a->key_count++] = (UiKeyEvent){
+                    .key = uk,
+                    .mods = translate_mods(mod)
+                };
+            }
+        }
+        break;
+    }
+
+    case SDL_EVENT_TEXT_INPUT: {
+        if (e->text.text && e->text.text[0] != '\0') {
+            size_t cur = strlen(a->text_input);
+            size_t add = strlen(e->text.text);
+            if (cur + add < sizeof a->text_input) {
+                memcpy(a->text_input + cur, e->text.text, add + 1);
+            }
+        }
+        a->ime_editing = false;
+        a->ime_text[0] = '\0';
+        a->ime_start = 0;
+        a->ime_length = 0;
+        break;
+    }
+
+    case SDL_EVENT_TEXT_EDITING: {
+        const char *t = e->edit.text ? e->edit.text : "";
+        snprintf(a->ime_text, sizeof a->ime_text, "%s", t);
+        a->ime_editing = (a->ime_text[0] != '\0');
+        a->ime_start = e->edit.start;
+        a->ime_length = e->edit.length;
         break;
     }
 
@@ -304,6 +446,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e) {
             a->mouse_inside = true;
             a->mouse_down = true;
             a->mouse_pressed = true;
+            a->mouse_clicks = (int)e->button.clicks;
         }
         break;
 
@@ -357,6 +500,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result) {
         cv_free(&a->cv);
         SDL_DestroyCursor(a->cursor_default);
         SDL_DestroyCursor(a->cursor_pointer);
+        SDL_DestroyCursor(a->cursor_text);
         SDL_free(a);
     }
     TTF_Quit();

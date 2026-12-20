@@ -13,6 +13,9 @@
 #define UI_MAX_STACK 64
 #define UI_MAX_STATES 512
 #define UI_STR_ARENA_CAP 32768
+#define UI_MAX_KEYS 16
+#define UI_TEXT_INPUT_CAP 256
+#define UI_IME_PREEDIT_CAP 256
 
 typedef enum {
     UI_DIR_COL = 0,
@@ -76,6 +79,38 @@ typedef struct {
     const char *id; /* Required when scroll_y is true */
 } UiBoxSpec;
 
+typedef enum {
+    UI_KEY_NONE = 0,
+    UI_KEY_LEFT,
+    UI_KEY_RIGHT,
+    UI_KEY_UP,
+    UI_KEY_DOWN,
+    UI_KEY_HOME,
+    UI_KEY_END,
+    UI_KEY_BACKSPACE,
+    UI_KEY_DELETE,
+    UI_KEY_ENTER,
+    UI_KEY_ESCAPE,
+    UI_KEY_TAB,
+    UI_KEY_A,
+    UI_KEY_C,
+    UI_KEY_V,
+    UI_KEY_X
+} UiKey;
+
+typedef enum {
+    UI_MOD_SHIFT = 1u << 0,
+    UI_MOD_CTRL = 1u << 1,
+    UI_MOD_ALT = 1u << 2,
+    UI_MOD_GUI = 1u << 3,
+    UI_MOD_PRIMARY = 1u << 4
+} UiKeyMod;
+
+typedef struct {
+    UiKey key;
+    uint32_t mods;
+} UiKeyEvent;
+
 typedef struct {
     float mouse_x;
     float mouse_y;
@@ -83,11 +118,20 @@ typedef struct {
     bool mouse_down;
     bool mouse_pressed;
     bool mouse_released;
+    int mouse_clicks;
     float wheel_y; /* Positive scrolls down */
     float dt;
     float viewport_w;
     float viewport_h;
     float dpi_scale;
+
+    UiKeyEvent keys[UI_MAX_KEYS];
+    int key_count;
+    char text_input[UI_TEXT_INPUT_CAP];
+    bool ime_editing;
+    char ime_text[UI_IME_PREEDIT_CAP];
+    int ime_start;
+    int ime_length;
 } UiInput;
 
 typedef struct {
@@ -97,12 +141,28 @@ typedef struct {
     float hover_t;
     float active_t;
     float value_t;
+    float scroll_x;
     float scroll_y;
     float scroll_target_y;
     float content_h;
+    int caret;
+    int sel_anchor;
+    float blink_t;
+    float preferred_x;
+    bool dragging;
     uint64_t last_frame;
     bool initialized;
 } UiWidgetState;
+
+typedef struct {
+    FontRole font_role;
+    float font_size;
+    const char *placeholder;
+    UiSize w;
+    UiSize h;
+    bool multiline;
+    size_t max_bytes;
+} UiTextInputSpec;
 
 typedef struct UiNode UiNode;
 
@@ -113,6 +173,12 @@ typedef struct Ui {
     UiInput in;
     bool shadows_enabled;
     bool want_pointer_cursor;
+    bool want_text_cursor;
+    bool want_text_input;
+    uint64_t focused_id;
+    bool focus_seen_this_frame;
+    SDL_FRect ime_rect;
+    float ime_cursor_x;
     uint64_t frame;
 
     UiNode *nodes;
@@ -157,5 +223,9 @@ void ui_progress(Ui *ui, float ratio, float height_dp, Color fill_color);
 /* Interactive widgets (return true when triggered) */
 bool ui_button(Ui *ui, const char *id, const char *label, UiButtonKind kind, bool selected, const char *shortcut, UiSize w);
 bool ui_toggle(Ui *ui, const char *id, const char *label, const char *description, bool value);
+bool ui_text_input(Ui *ui, const char *id, const UiTextInputSpec *spec, const char *value, char *out_buf, size_t out_cap);
+
+bool ui_has_focus(const Ui *ui);
+bool ui_is_focused(const Ui *ui, const char *id);
 
 #endif

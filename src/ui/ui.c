@@ -1,4 +1,5 @@
 #include "ui/ui.h"
+#include "util/utf8.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -13,7 +14,8 @@ typedef enum {
     UI_NODE_BADGE,
     UI_NODE_DIVIDER,
     UI_NODE_SPACER,
-    UI_NODE_PROGRESS
+    UI_NODE_PROGRESS,
+    UI_NODE_TEXT_INPUT
 } UiNodeKind;
 
 struct UiNode {
@@ -183,6 +185,9 @@ void ui_begin(Ui *ui, const UiInput *in, const UiTheme *theme, bool shadows_enab
     ui->theme = *theme;
     ui->shadows_enabled = shadows_enabled;
     ui->want_pointer_cursor = false;
+    ui->want_text_cursor = false;
+    ui->want_text_input = false;
+    ui->focus_seen_this_frame = false;
     ui->frame++;
     ui->node_count = 0;
     ui->parent_depth = 0;
@@ -409,6 +414,372 @@ bool ui_toggle(Ui *ui, const char *id, const char *label, const char *descriptio
     return toggled;
 }
 
+bool ui_has_focus(const Ui *ui) {
+    return ui && ui->focused_id != 0;
+}
+
+bool ui_is_focused(const Ui *ui, const char *id) {
+    if (!ui || ui->focused_id == 0) return false;
+    return ui->focused_id == ui_make_id(ui, id);
+}
+
+static void text_buf_delete(char *buf, size_t *len, size_t start, size_t end) {
+    if (start >= end || end > *len) return;
+    memmove(buf + start, buf + end, *len - end + 1);
+    *len -= (end - start);
+}
+
+static size_t text_buf_insert(char *buf, size_t *len, size_t cap, size_t pos, const char *ins, size_t ins_len, bool multiline) {
+    if (!ins || ins_len == 0 || *len + 1 >= cap) return 0;
+    if (pos > *len) pos = *len;
+
+    char clean[2048];
+    size_t c_len = 0;
+    for (size_t i = 0; i < ins_len && c_len + 1 < sizeof clean; i++) {
+        char ch = ins[i];
+        if (ch == '\r') {
+            if (i + 1 < ins_len && ins[i + 1] == '\n') i++;
+            ch = multiline ? '\n' : ' ';
+        } else if (ch == '\n' && !multiline) {
+            ch = ' ';
+        }
+        clean[c_len++] = ch;
+    }
+    clean[c_len] = '\0';
+
+    size_t avail = cap - 1 - *len;
+    if (c_len > avail) {
+        c_len = utf8_clamp_boundary(clean, c_len, avail);
+    }
+    if (c_len == 0) return 0;
+
+    memmove(buf + pos + c_len, buf + pos, *len - pos + 1);
+    memcpy(buf + pos, clean, c_len);
+    *len += c_len;
+    return c_len;
+}
+
+static void text_input_inner_metrics(const Ui *ui, const UiWidgetState *st, FontRole role, float font_size, bool multiline,
+                                     float *out_tx, float *out_ty, float *out_wrap) {
+    float pad_x = 12.0f;
+    float pad_y = multiline ? 10.0f : 0.0f;
+    float lh = text_line_height(ui->te, role, font_size);
+    float inner_w = SDL_max(20.0f, st->rect.w - pad_x * 2.0f);
+    *out_tx = st->rect.x + pad_x - (multiline ? 0.0f : st->scroll_x);
+    *out_ty = multiline ? (st->rect.y + pad_y - st->scroll_y)
+                        : (st->rect.y + (st->rect.h - lh) * 0.5f);
+    *out_wrap = multiline ? inner_w : 0.0f;
+}
+
+bool ui_text_input(Ui *ui, const char *id, const UiTextInputSpec *spec, const char *value, char *out_buf, size_t out_cap) {
+    uint64_t sid = ui_make_id(ui, id);
+    UiWidgetState *st = find_state(ui, sid, true);
+    bool hovered = hit_state(ui, st);
+    bool changed = false;
+
+    FontRole role = spec ? spec->font_role : FONT_UI;
+    float font_size = (spec && spec->font_size > 0.0f) ? spec->font_size : 13.5f;
+    bool multiline = spec ? spec->multiline : false;
+
+    char buf[2048];
+    const char *src = value ? value : "";
+    snprintf(buf, sizeof buf, "%s", src);
+    size_t len = strlen(buf);
+
+    size_t max_cap = sizeof buf;
+    if (out_cap > 0 && out_cap < max_cap) max_cap = out_cap;
+    if (spec && spec->max_bytes > 0 && spec->max_bytes < max_cap) max_cap = spec->max_bytes;
+
+    if (st) {
+        if (!st->initialized) {
+            st->caret = (int)len;
+            st->sel_anchor = (int)len;
+            st->preferred_x = -1.0f;
+        }
+        st->caret = (int)utf8_clamp_boundary(buf, len, (size_t)SDL_max(0, st->caret));
+        st->sel_anchor = (int)utf8_clamp_boundary(buf, len, (size_t)SDL_max(0, st->sel_anchor));
+
+        if (hovered) ui->want_text_cursor = true;
+        st->hover_t = smooth_step(st->hover_t, hovered ? 1.0f : 0.0f, ui->in.dt, 18.0f);
+
+        if (ui->in.mouse_pressed) {
+            if (hovered) {
+                ui->focused_id = sid;
+                st->blink_t = 0.0f;
+                st->preferred_x = -1.0f;
+                float tx = 0.0f, ty = 0.0f, wrap_w = 0.0f;
+                text_input_inner_metrics(ui, st, role, font_size, multiline, &tx, &ty, &wrap_w);
+                int hit = text_hit_test(ui->te, role, font_size, buf, wrap_w, ui->in.mouse_x - tx, ui->in.mouse_y - ty);
+                hit = (int)utf8_clamp_boundary(buf, len, (size_t)hit);
+
+                if (ui->in.mouse_clicks >= 3) {
+                    st->sel_anchor = 0;
+                    st->caret = (int)len;
+                    st->dragging = false;
+                } else if (ui->in.mouse_clicks == 2) {
+                    st->sel_anchor = (int)utf8_prev_word(buf, (size_t)hit);
+                    st->caret = (int)utf8_next_word(buf, len, (size_t)hit);
+                    st->dragging = false;
+                } else {
+                    st->caret = hit;
+                    if (!(SDL_GetModState() & SDL_KMOD_SHIFT)) {
+                        st->sel_anchor = hit;
+                    }
+                    st->dragging = true;
+                }
+            } else if (ui->focused_id == sid) {
+                ui->focused_id = 0;
+                st->dragging = false;
+            }
+        }
+
+        if (st->dragging && ui->in.mouse_down && ui->focused_id == sid) {
+            float tx = 0.0f, ty = 0.0f, wrap_w = 0.0f;
+            text_input_inner_metrics(ui, st, role, font_size, multiline, &tx, &ty, &wrap_w);
+            int hit = text_hit_test(ui->te, role, font_size, buf, wrap_w, ui->in.mouse_x - tx, ui->in.mouse_y - ty);
+            st->caret = (int)utf8_clamp_boundary(buf, len, (size_t)hit);
+            st->blink_t = 0.0f;
+        } else if (!ui->in.mouse_down) {
+            st->dragging = false;
+        }
+
+        if (multiline && hovered && fabsf(ui->in.wheel_y) > 0.001f) {
+            st->scroll_y += ui->in.wheel_y * 32.0f;
+            if (st->scroll_y < 0.0f) st->scroll_y = 0.0f;
+        }
+    }
+
+    bool focused = (ui->focused_id == sid);
+    if (focused && st) {
+        ui->focus_seen_this_frame = true;
+        st->blink_t += ui->in.dt;
+
+        for (int i = 0; i < ui->in.key_count; i++) {
+            UiKeyEvent ev = ui->in.keys[i];
+            bool shift = (ev.mods & UI_MOD_SHIFT) != 0;
+            bool primary = (ev.mods & UI_MOD_PRIMARY) != 0;
+            bool word_mod = (ev.mods & (UI_MOD_ALT | UI_MOD_CTRL)) != 0;
+            bool gui_mod = (ev.mods & UI_MOD_GUI) != 0;
+
+            size_t s0 = (size_t)SDL_min(st->caret, st->sel_anchor);
+            size_t s1 = (size_t)SDL_max(st->caret, st->sel_anchor);
+            bool has_sel = (s0 != s1);
+
+            switch (ev.key) {
+            case UI_KEY_ESCAPE:
+                ui->focused_id = 0;
+                focused = false;
+                break;
+
+            case UI_KEY_LEFT:
+                if (has_sel && !shift && !gui_mod && !word_mod) {
+                    st->caret = (int)s0;
+                } else if (gui_mod) {
+                    st->caret = (int)utf8_line_start(buf, (size_t)st->caret);
+                } else if (word_mod) {
+                    st->caret = (int)utf8_prev_word(buf, (size_t)st->caret);
+                } else {
+                    st->caret = (int)utf8_prev_char(buf, (size_t)st->caret);
+                }
+                if (!shift) st->sel_anchor = st->caret;
+                st->preferred_x = -1.0f;
+                st->blink_t = 0.0f;
+                break;
+
+            case UI_KEY_RIGHT:
+                if (has_sel && !shift && !gui_mod && !word_mod) {
+                    st->caret = (int)s1;
+                } else if (gui_mod) {
+                    st->caret = (int)utf8_line_end(buf, len, (size_t)st->caret);
+                } else if (word_mod) {
+                    st->caret = (int)utf8_next_word(buf, len, (size_t)st->caret);
+                } else {
+                    st->caret = (int)utf8_next_char(buf, len, (size_t)st->caret);
+                }
+                if (!shift) st->sel_anchor = st->caret;
+                st->preferred_x = -1.0f;
+                st->blink_t = 0.0f;
+                break;
+
+            case UI_KEY_UP:
+            case UI_KEY_DOWN:
+                if (multiline) {
+                    float inner_w = SDL_max(20.0f, st->rect.w - 24.0f);
+                    SDL_FRect cr = text_caret_rect(ui->te, role, font_size, buf, inner_w, st->caret);
+                    if (st->preferred_x < 0.0f) st->preferred_x = cr.x;
+                    float skip = text_line_skip(ui->te, role, font_size);
+                    float target_y = (ev.key == UI_KEY_UP) ? (cr.y - skip * 0.5f) : (cr.y + cr.h + skip * 0.5f);
+                    if (ev.key == UI_KEY_UP && cr.y <= 1.0f) {
+                        st->caret = 0;
+                    } else {
+                        int hit = text_hit_test(ui->te, role, font_size, buf, inner_w, st->preferred_x, target_y);
+                        st->caret = (int)utf8_clamp_boundary(buf, len, (size_t)hit);
+                    }
+                    if (!shift) st->sel_anchor = st->caret;
+                    st->blink_t = 0.0f;
+                } else {
+                    st->caret = (ev.key == UI_KEY_UP) ? 0 : (int)len;
+                    if (!shift) st->sel_anchor = st->caret;
+                    st->blink_t = 0.0f;
+                }
+                break;
+
+            case UI_KEY_HOME:
+                st->caret = primary ? 0 : (int)utf8_line_start(buf, (size_t)st->caret);
+                if (!shift) st->sel_anchor = st->caret;
+                st->preferred_x = -1.0f;
+                st->blink_t = 0.0f;
+                break;
+
+            case UI_KEY_END:
+                st->caret = primary ? (int)len : (int)utf8_line_end(buf, len, (size_t)st->caret);
+                if (!shift) st->sel_anchor = st->caret;
+                st->preferred_x = -1.0f;
+                st->blink_t = 0.0f;
+                break;
+
+            case UI_KEY_BACKSPACE:
+                if (has_sel) {
+                    text_buf_delete(buf, &len, s0, s1);
+                    st->caret = st->sel_anchor = (int)s0;
+                    changed = true;
+                } else if (st->caret > 0) {
+                    size_t del_from = gui_mod ? utf8_line_start(buf, (size_t)st->caret)
+                                    : word_mod ? utf8_prev_word(buf, (size_t)st->caret)
+                                               : utf8_prev_char(buf, (size_t)st->caret);
+                    text_buf_delete(buf, &len, del_from, (size_t)st->caret);
+                    st->caret = st->sel_anchor = (int)del_from;
+                    changed = true;
+                }
+                st->preferred_x = -1.0f;
+                st->blink_t = 0.0f;
+                break;
+
+            case UI_KEY_DELETE:
+                if (has_sel) {
+                    text_buf_delete(buf, &len, s0, s1);
+                    st->caret = st->sel_anchor = (int)s0;
+                    changed = true;
+                } else if ((size_t)st->caret < len) {
+                    size_t del_to = word_mod ? utf8_next_word(buf, len, (size_t)st->caret)
+                                             : utf8_next_char(buf, len, (size_t)st->caret);
+                    text_buf_delete(buf, &len, (size_t)st->caret, del_to);
+                    st->sel_anchor = st->caret;
+                    changed = true;
+                }
+                st->preferred_x = -1.0f;
+                st->blink_t = 0.0f;
+                break;
+
+            case UI_KEY_ENTER:
+                if (multiline) {
+                    if (has_sel) {
+                        text_buf_delete(buf, &len, s0, s1);
+                        st->caret = st->sel_anchor = (int)s0;
+                    }
+                    size_t added = text_buf_insert(buf, &len, max_cap, (size_t)st->caret, "\n", 1, true);
+                    st->caret += (int)added;
+                    st->sel_anchor = st->caret;
+                    st->preferred_x = -1.0f;
+                    st->blink_t = 0.0f;
+                    changed = true;
+                }
+                break;
+
+            case UI_KEY_A:
+                if (primary) {
+                    st->sel_anchor = 0;
+                    st->caret = (int)len;
+                    st->blink_t = 0.0f;
+                }
+                break;
+
+            case UI_KEY_C:
+            case UI_KEY_X:
+                if (primary && has_sel) {
+                    size_t slen = s1 - s0;
+                    char *clip = malloc(slen + 1);
+                    if (clip) {
+                        memcpy(clip, buf + s0, slen);
+                        clip[slen] = '\0';
+                        SDL_SetClipboardText(clip);
+                        free(clip);
+                    }
+                    if (ev.key == UI_KEY_X) {
+                        text_buf_delete(buf, &len, s0, s1);
+                        st->caret = st->sel_anchor = (int)s0;
+                        st->preferred_x = -1.0f;
+                        st->blink_t = 0.0f;
+                        changed = true;
+                    }
+                }
+                break;
+
+            case UI_KEY_V:
+                if (primary) {
+                    char *clip = SDL_GetClipboardText();
+                    if (clip && clip[0] != '\0') {
+                        if (has_sel) {
+                            text_buf_delete(buf, &len, s0, s1);
+                            st->caret = st->sel_anchor = (int)s0;
+                        }
+                        size_t added = text_buf_insert(buf, &len, max_cap, (size_t)st->caret, clip, strlen(clip), multiline);
+                        st->caret += (int)added;
+                        st->sel_anchor = st->caret;
+                        st->preferred_x = -1.0f;
+                        st->blink_t = 0.0f;
+                        changed = true;
+                    }
+                    SDL_free(clip);
+                }
+                break;
+
+            default:
+                break;
+            }
+            if (!focused) break;
+        }
+
+        if (focused && ui->in.text_input[0] != '\0') {
+            size_t s0 = (size_t)SDL_min(st->caret, st->sel_anchor);
+            size_t s1 = (size_t)SDL_max(st->caret, st->sel_anchor);
+            if (s0 != s1) {
+                text_buf_delete(buf, &len, s0, s1);
+                st->caret = st->sel_anchor = (int)s0;
+            }
+            size_t added = text_buf_insert(buf, &len, max_cap, (size_t)st->caret,
+                                           ui->in.text_input, strlen(ui->in.text_input), multiline);
+            st->caret += (int)added;
+            st->sel_anchor = st->caret;
+            st->preferred_x = -1.0f;
+            st->blink_t = 0.0f;
+            changed = true;
+        }
+    }
+
+    if (changed && out_buf && out_cap > 0) {
+        snprintf(out_buf, out_cap, "%s", buf);
+    }
+
+    int idx = alloc_node(ui, UI_NODE_TEXT_INPUT);
+    if (idx < 0) return changed;
+    UiNode *n = &ui->nodes[idx];
+    n->state_id = sid;
+    n->text = ui_intern_str(ui, buf);
+    n->subtext = (spec && spec->placeholder) ? ui_intern_str(ui, spec->placeholder) : NULL;
+    n->font_role = role;
+    n->font_size = font_size;
+    n->flag = multiline;
+    n->selected = focused;
+    n->w = (spec && spec->w.kind != UI_SIZE_FIT) ? spec->w : ui_grow(1.0f);
+    if (spec && spec->h.kind != UI_SIZE_FIT) {
+        n->h = spec->h;
+    } else {
+        n->h = ui_px(multiline ? 116.0f : (ui->theme.compact ? 34.0f : 38.0f));
+    }
+    return changed;
+}
+
 /* ==================== 4-Pass Flex-like Layout ==================== */
 
 static void measure_w(Ui *ui, int idx) {
@@ -465,6 +836,9 @@ static void measure_w(Ui *ui, int idx) {
     }
     case UI_NODE_TOGGLE:
         content = 160.0f;
+        break;
+    case UI_NODE_TEXT_INPUT:
+        content = 200.0f;
         break;
     default:
         content = 0.0f;
@@ -870,6 +1244,197 @@ static void draw_node(Ui *ui, int idx, SDL_FRect clip) {
         break;
     }
 
+    case UI_NODE_TEXT_INPUT: {
+        UiWidgetState *st = find_state(ui, n->state_id, false);
+        float hov = st ? st->hover_t : 0.0f;
+        bool focused = n->selected;
+        bool multiline = n->flag;
+        float rad = th->radius_sm;
+
+        /* Subtle outer focus ring */
+        if (focused) {
+            cv_rrect_stroke(cv, n->rect.x - 2.0f, n->rect.y - 2.0f, n->rect.w + 4.0f, n->rect.h + 4.0f,
+                            rad + 2.0f, 2.5f, color_alpha(th->accent, 0.22f));
+        }
+
+        Color bg = color_mix(th->bg, th->surface_alt, th->dark ? 0.45f : 0.30f);
+        Color bd = focused ? th->accent : color_mix(th->border, th->border_strong, hov);
+        cv_rrect(cv, n->rect.x, n->rect.y, n->rect.w, n->rect.h, rad, bg);
+        cv_rrect_stroke(cv, n->rect.x, n->rect.y, n->rect.w, n->rect.h, rad, focused ? 1.5f : 1.0f, bd);
+
+        float pad_x = 12.0f;
+        float pad_y = multiline ? 10.0f : 0.0f;
+        float inner_x = n->rect.x + pad_x;
+        float inner_y = n->rect.y + pad_y;
+        float inner_w = SDL_max(20.0f, n->rect.w - pad_x * 2.0f);
+        float inner_h = SDL_max(16.0f, n->rect.h - pad_y * 2.0f);
+        float lh = text_line_height(te, n->font_role, n->font_size);
+
+        const char *base_text = n->text ? n->text : "";
+        size_t base_len = strlen(base_text);
+        int caret = st ? (int)utf8_clamp_boundary(base_text, base_len, (size_t)SDL_max(0, st->caret)) : 0;
+        int anchor = st ? (int)utf8_clamp_boundary(base_text, base_len, (size_t)SDL_max(0, st->sel_anchor)) : 0;
+        int sel_start = SDL_min(caret, anchor);
+        int sel_end = SDL_max(caret, anchor);
+
+        /* Compose display string with inline IME preedit if actively composing */
+        bool has_preedit = focused && ui->in.ime_editing && ui->in.ime_text[0] != '\0';
+        char composed[2560];
+        const char *display = base_text;
+        int disp_caret = caret;
+        int preedit_start = 0, preedit_end = 0;
+        int clause_start = 0, clause_end = 0;
+
+        if (has_preedit) {
+            size_t ime_len = strlen(ui->in.ime_text);
+            size_t prefix = (size_t)sel_start;
+            size_t suffix_off = (size_t)sel_end;
+            size_t suffix = (suffix_off <= base_len) ? (base_len - suffix_off) : 0;
+            if (prefix + ime_len + suffix < sizeof composed) {
+                memcpy(composed, base_text, prefix);
+                memcpy(composed + prefix, ui->in.ime_text, ime_len);
+                memcpy(composed + prefix + ime_len, base_text + suffix_off, suffix + 1);
+                display = composed;
+
+                preedit_start = (int)prefix;
+                preedit_end = (int)(prefix + ime_len);
+
+                if (ui->in.ime_start >= 0) {
+                    size_t cs = utf8_char_to_byte(ui->in.ime_text, ime_len, ui->in.ime_start);
+                    size_t ce = cs;
+                    if (ui->in.ime_length > 0) {
+                        ce = utf8_char_to_byte(ui->in.ime_text, ime_len, ui->in.ime_start + ui->in.ime_length);
+                    }
+                    clause_start = preedit_start + (int)cs;
+                    clause_end = preedit_start + (int)ce;
+                    disp_caret = clause_end;
+                } else {
+                    disp_caret = preedit_end;
+                }
+            }
+        }
+
+        float wrap_w = multiline ? inner_w : 0.0f;
+        SDL_FRect cr = text_caret_rect(te, n->font_role, n->font_size, display, wrap_w, disp_caret);
+
+        /* Keep caret visible inside scroll window */
+        if (st && focused) {
+            if (!multiline) {
+                if (cr.x - st->scroll_x > inner_w - 6.0f) {
+                    st->scroll_x = cr.x - inner_w + 10.0f;
+                } else if (cr.x - st->scroll_x < 4.0f) {
+                    st->scroll_x = SDL_max(0.0f, cr.x - 10.0f);
+                }
+                float total_w = 0.0f;
+                text_measure(te, n->font_role, n->font_size, display, 0.0f, &total_w, NULL);
+                float max_sx = SDL_max(0.0f, total_w - inner_w + 10.0f);
+                st->scroll_x = SDL_clamp(st->scroll_x, 0.0f, max_sx);
+            } else {
+                float total_h = 0.0f;
+                text_measure(te, n->font_role, n->font_size, display, inner_w, NULL, &total_h);
+                if (cr.y - st->scroll_y < 0.0f) {
+                    st->scroll_y = cr.y;
+                } else if (cr.y + cr.h - st->scroll_y > inner_h) {
+                    st->scroll_y = cr.y + cr.h - inner_h;
+                }
+                float max_sy = SDL_max(0.0f, total_h - inner_h + 6.0f);
+                st->scroll_y = SDL_clamp(st->scroll_y, 0.0f, max_sy);
+            }
+        }
+
+        float sx = st ? (multiline ? 0.0f : st->scroll_x) : 0.0f;
+        float sy = st ? (multiline ? st->scroll_y : 0.0f) : 0.0f;
+        float tx = inner_x - sx;
+        float ty = multiline ? (inner_y - sy) : (n->rect.y + (n->rect.h - lh) * 0.5f);
+
+        SDL_FRect text_clip = intersect_frect(clip, (SDL_FRect){
+            n->rect.x + 4.0f, n->rect.y + 3.0f,
+            SDL_max(0.0f, n->rect.w - 8.0f), SDL_max(0.0f, n->rect.h - 6.0f)
+        });
+        cv_clip_push(cv, text_clip.x, text_clip.y, text_clip.w, text_clip.h);
+
+        /* Selection highlight */
+        if (focused && !has_preedit && sel_start < sel_end) {
+            SDL_FRect srects[32];
+            int rn = text_selection_rects(te, n->font_role, n->font_size, display, wrap_w, sel_start, sel_end, srects, 32);
+            Color sel_bg = color_alpha(th->accent, th->dark ? 0.34f : 0.22f);
+            for (int i = 0; i < rn; i++) {
+                cv_rrect(cv, tx + srects[i].x, ty + srects[i].y, SDL_max(2.0f, srects[i].w), srects[i].h, 2.0f, sel_bg);
+            }
+        }
+
+        /* Active IME clause background */
+        if (has_preedit && clause_start < clause_end) {
+            SDL_FRect crects[16];
+            int cn = text_selection_rects(te, n->font_role, n->font_size, display, wrap_w, clause_start, clause_end, crects, 16);
+            Color clause_bg = color_alpha(th->accent, th->dark ? 0.26f : 0.16f);
+            for (int i = 0; i < cn; i++) {
+                cv_rrect(cv, tx + crects[i].x, ty + crects[i].y, SDL_max(2.0f, crects[i].w), crects[i].h, 2.0f, clause_bg);
+            }
+        }
+
+        /* Text or placeholder */
+        if (display[0] != '\0') {
+            text_draw(te, cv, n->font_role, n->font_size, tx, ty, wrap_w, th->text, display);
+        } else if (n->subtext && n->subtext[0] != '\0') {
+            text_draw(te, cv, n->font_role, n->font_size, tx, ty, wrap_w, th->text_muted, n->subtext);
+        }
+
+        /* IME preedit underlines */
+        if (has_preedit && preedit_start < preedit_end) {
+            SDL_FRect prects[16];
+            int pn = text_selection_rects(te, n->font_role, n->font_size, display, wrap_w, preedit_start, preedit_end, prects, 16);
+            for (int i = 0; i < pn; i++) {
+                float uy = ty + prects[i].y + prects[i].h - 1.5f;
+                cv_rect(cv, tx + prects[i].x, uy, prects[i].w, 1.2f, th->text_secondary);
+            }
+            if (clause_start < clause_end) {
+                SDL_FRect crects[16];
+                int cn = text_selection_rects(te, n->font_role, n->font_size, display, wrap_w, clause_start, clause_end, crects, 16);
+                for (int i = 0; i < cn; i++) {
+                    float uy = ty + crects[i].y + crects[i].h - 2.0f;
+                    cv_rect(cv, tx + crects[i].x, uy, crects[i].w, 2.2f, th->accent);
+                }
+            }
+        }
+
+        /* Caret */
+        if (focused) {
+            bool show_caret = has_preedit || (st && (st->dragging || fmodf(st->blink_t, 1.0f) < 0.55f));
+            if (show_caret) {
+                float cx = floorf(tx + cr.x + 0.5f);
+                float cy = ty + cr.y + 1.0f;
+                float ch = SDL_max(12.0f, cr.h - 2.0f);
+                cv_rect(cv, cx, cy, 1.8f, ch, th->accent);
+            }
+
+            ui->want_text_input = true;
+            float ime_x = inner_x + SDL_clamp(cr.x - sx, 0.0f, inner_w);
+            float ime_y = SDL_clamp(ty + cr.y, n->rect.y, n->rect.y + n->rect.h - cr.h);
+            float ime_w = 1.0f;
+            float ime_h = SDL_max(cr.h, lh);
+
+            if (has_preedit && preedit_start < preedit_end) {
+                int anchor_s = (clause_start < clause_end) ? clause_start : preedit_start;
+                int anchor_e = (clause_start < clause_end) ? clause_end : preedit_end;
+                SDL_FRect arects[4];
+                int an = text_selection_rects(te, n->font_role, n->font_size, display, wrap_w, anchor_s, anchor_e, arects, 4);
+                if (an > 0) {
+                    ime_x = SDL_clamp(tx + arects[0].x, inner_x, inner_x + inner_w);
+                    ime_y = SDL_clamp(ty + arects[0].y, n->rect.y, n->rect.y + n->rect.h - arects[0].h);
+                    ime_w = SDL_clamp(arects[0].w, 1.0f, SDL_max(1.0f, (inner_x + inner_w) - ime_x));
+                    ime_h = SDL_max(arects[0].h, lh);
+                }
+            }
+
+            ui->ime_rect = (SDL_FRect){ime_x, ime_y, ime_w, ime_h};
+            ui->ime_cursor_x = 0.0f;
+        }
+
+        cv_clip_pop(cv);
+        break;
+    }
+
     case UI_NODE_SPACER:
         break;
     }
@@ -886,4 +1451,9 @@ void ui_end(Ui *ui) {
     SDL_FRect root_clip = {0.0f, 0.0f, ui->in.viewport_w, ui->in.viewport_h};
     draw_node(ui, 0, root_clip);
     cv_flush(ui->cv);
+
+    if (ui->focused_id != 0 && !ui->focus_seen_this_frame) {
+        ui->focused_id = 0;
+        ui->want_text_input = false;
+    }
 }

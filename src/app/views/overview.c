@@ -115,10 +115,10 @@ void view_overview_render(Ui *ui, const AppState *st, ActionQueue *actions) {
     /* KPI Row */
     ui_row_begin(ui, ui_grow(1.0f), ui_fit(), th->gap_md, UI_ALIGN_STRETCH);
     {
-        render_kpi_card(ui, "ACTIVE", v_active, "進行中コンポーネント / In progress", th->accent);
-        render_kpi_card(ui, "PROGRESS", v_avg, "平均進捗率 / Overall milestone", th->success);
-        render_kpi_card(ui, "PINNED", v_pinned, "固定カード / Pinned focus", th->warning);
-        render_kpi_card(ui, "ACTIONS", v_actions, "状態更新回数 / Dispatched intents", th->accent);
+        render_kpi_card(ui, "ACTIVE", v_active, "Components in progress", th->accent);
+        render_kpi_card(ui, "PROGRESS", v_avg, "Overall milestone completion", th->success);
+        render_kpi_card(ui, "PINNED", v_pinned, "Pinned focus tracks", th->warning);
+        render_kpi_card(ui, "ACTIONS", v_actions, "Dispatched state intents", th->accent);
     }
     ui_box_end(ui);
 
@@ -130,7 +130,7 @@ void view_overview_render(Ui *ui, const AppState *st, ActionQueue *actions) {
         {
             ui_row_begin(ui, ui_grow(1.0f), ui_fit(), 8.0f, UI_ALIGN_CENTER);
             {
-                ui_label(ui, FONT_UI_BOLD, 15.5f, th->text, false, "Component Tracks / 検証カード一覧");
+                ui_label(ui, FONT_UI_BOLD, 15.5f, th->text, false, "Component Tracks");
                 ui_spacer(ui, ui_grow(1.0f), ui_px(1.0f));
 
                 if (ui_button(ui, "flt_all", "All", UI_BTN_SECONDARY, st->filter == FILTER_ALL, NULL, ui_fit())) {
@@ -170,23 +170,23 @@ void view_overview_render(Ui *ui, const AppState *st, ActionQueue *actions) {
             ui_card_begin(ui, ui_grow(1.0f), ui_fit());
             {
                 ui_col_begin(ui, ui_grow(1.0f), ui_fit(), 3.0f, UI_ALIGN_STRETCH);
-                ui_label(ui, FONT_UI_BOLD, 15.0f, th->text, false, "Display Controls / 表示設定");
+                ui_label(ui, FONT_UI_BOLD, 15.0f, th->text, false, "Display Controls");
                 ui_label(ui, FONT_UI, 12.0f, th->text_muted, true,
                          "Immediate-mode toggles dispatching typed actions to AppState.");
                 ui_box_end(ui);
 
                 ui_divider(ui, false);
 
-                if (ui_toggle(ui, "tg_dark", "Dark Theme", "ダーク / ライトテーマを切り替え", st->dark_theme)) {
+                if (ui_toggle(ui, "tg_dark", "Dark Theme", "Switch between Dark and Light themes", st->dark_theme)) {
                     action_queue_push(actions, ACT_TOGGLE_THEME, 0);
                 }
-                if (ui_toggle(ui, "tg_density", "Compact Density", "パディングと行間を詰める", st->compact_density)) {
+                if (ui_toggle(ui, "tg_density", "Compact Density", "Reduce card padding and spacing", st->compact_density)) {
                     action_queue_push(actions, ACT_TOGGLE_DENSITY, 0);
                 }
-                if (ui_toggle(ui, "tg_shadows", "Card Shadows", "多層シャドウ近似の描画切替", st->show_shadows)) {
+                if (ui_toggle(ui, "tg_shadows", "Card Shadows", "Toggle layered card drop shadows", st->show_shadows)) {
                     action_queue_push(actions, ACT_TOGGLE_SHADOWS, 0);
                 }
-                if (ui_toggle(ui, "tg_sync", "Auto Sync", "バックグラウンド同期ダミー状態", st->auto_sync)) {
+                if (ui_toggle(ui, "tg_sync", "Auto Sync", "Simulated background sync toggle", st->auto_sync)) {
                     action_queue_push(actions, ACT_TOGGLE_AUTOSYNC, 0);
                 }
             }
@@ -195,13 +195,13 @@ void view_overview_render(Ui *ui, const AppState *st, ActionQueue *actions) {
             /* Keyboard Shortcuts Card */
             ui_card_begin(ui, ui_grow(1.0f), ui_fit());
             {
-                ui_label(ui, FONT_UI_BOLD, 15.0f, th->text, false, "Shortcuts / ショートカット");
+                ui_label(ui, FONT_UI_BOLD, 15.0f, th->text, false, "Shortcuts");
                 ui_divider(ui, false);
-                render_shortcut_row(ui, "Cmd+1..5 / 1..5", "ビュー切替 (Switch View)");
-                render_shortcut_row(ui, "Cmd+T / T", "テーマ切替 (Toggle Theme)");
-                render_shortcut_row(ui, "Cmd+B / B", "サイドバー開閉 (Toggle Nav)");
-                render_shortcut_row(ui, "Wheel", "コンテンツ縦スクロール");
-                render_shortcut_row(ui, "Esc", "アプリ終了 (Quit)");
+                render_shortcut_row(ui, "Cmd+1..5 / 1..5", "Switch view");
+                render_shortcut_row(ui, "Cmd+T / T", "Toggle theme");
+                render_shortcut_row(ui, "Cmd+B / B", "Toggle navigation sidebar");
+                render_shortcut_row(ui, "Wheel", "Scroll content vertically");
+                render_shortcut_row(ui, "Esc", "Quit application");
             }
             ui_box_end(ui);
         }

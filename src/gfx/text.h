@@ -79,8 +79,13 @@ void text_set_scale(TextEngine *te, float dpi_scale);
 void text_begin_frame(TextEngine *te);
 
 float text_line_height(TextEngine *te, FontRole role, float size_dp);
+float text_line_skip(TextEngine *te, FontRole role, float size_dp);
 void text_measure(TextEngine *te, FontRole role, float size_dp, const char *utf8, float wrap_dp, float *out_w, float *out_h);
 void text_draw(TextEngine *te, Canvas *cv, FontRole role, float size_dp, float x_dp, float y_dp, float wrap_dp, Color color, const char *utf8);
+
+int text_hit_test(TextEngine *te, FontRole role, float size_dp, const char *utf8, float wrap_dp, float x_dp, float y_dp);
+SDL_FRect text_caret_rect(TextEngine *te, FontRole role, float size_dp, const char *utf8, float wrap_dp, int byte_offset);
+int text_selection_rects(TextEngine *te, FontRole role, float size_dp, const char *utf8, float wrap_dp, int start_byte, int end_byte, SDL_FRect *out_rects, int max_rects);
 
 const char *text_resolved_primary(const TextEngine *te, FontRole role);
 const char *text_resolved_fallback(const TextEngine *te, FontRole role);

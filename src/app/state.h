@@ -6,7 +6,17 @@
 #include <stdint.h>
 
 #define APP_MAX_ACTIONS 32
+#define APP_ACTION_STR_CAP 4096
 #define APP_CARD_COUNT 6
+#define APP_TEXT_MAX 512
+#define APP_NOTES_MAX 2048
+
+typedef enum {
+    TEXT_FIELD_TITLE = 0,
+    TEXT_FIELD_MONO = 1,
+    TEXT_FIELD_NOTES = 2,
+    TEXT_FIELD_COUNT = 3
+} AppTextField;
 
 typedef enum {
     ROUTE_OVERVIEW = 0,
@@ -48,6 +58,13 @@ typedef struct {
     bool auto_sync;
     OverviewFilter filter;
     ProjectCard cards[APP_CARD_COUNT];
+
+    /* Typography & IME view state */
+    char typo_title[APP_TEXT_MAX];
+    char typo_mono[APP_TEXT_MAX];
+    char typo_notes[APP_NOTES_MAX];
+    bool typo_narrow_wrap;
+
     int action_count;
     char last_event[128];
 } AppState;
@@ -63,21 +80,28 @@ typedef enum {
     ACT_SET_FILTER,
     ACT_TOGGLE_CARD_PIN,
     ACT_ADVANCE_CARD_PROGRESS,
-    ACT_RESET_OVERVIEW
+    ACT_RESET_OVERVIEW,
+    ACT_SET_TEXT,
+    ACT_TOGGLE_TYPO_WRAP,
+    ACT_RESET_TYPOGRAPHY
 } AppActionKind;
 
 typedef struct {
     AppActionKind kind;
     int param;
+    const char *text;
 } AppAction;
 
 typedef struct {
     AppAction items[APP_MAX_ACTIONS];
     int count;
+    char str_pool[APP_ACTION_STR_CAP];
+    size_t str_used;
 } ActionQueue;
 
 void action_queue_clear(ActionQueue *q);
 void action_queue_push(ActionQueue *q, AppActionKind kind, int param);
+void action_queue_push_text(ActionQueue *q, AppActionKind kind, int param, const char *text);
 
 void app_state_init(AppState *st, bool dark_theme);
 void app_state_dispatch(AppState *st, const AppAction *act);

@@ -30,9 +30,9 @@ The application provides a tool-style global navigation shell switching between 
 - **Exit criteria**: Responsive window resizing, smooth theme switch, keyboard navigation, and verified captures for Dark, Light, and Compact modes.
 
 ### M2 — Typography & Japanese IME Input
-- [ ] Full UTF-8 text editing widget (caret movement, mouse click-to-position via `TTF_GetTextSubStringForPoint`, drag/Shift selection, clipboard copy/paste).
-- [ ] Japanese IME support (`SDL_StartTextInput`, `SDL_SetTextInputArea`, `SDL_EVENT_TEXT_EDITING` preedit rendering with underline/clause highlight).
-- [ ] **Typography & IME** view showcasing font scale hierarchy, proportional/mono Latin + Japanese samples, wrapping, and interactive input fields.
+- [x] Full UTF-8 text editing widget (caret movement, mouse click-to-position via `TTF_GetTextSubStringForPoint`, drag/Shift selection, clipboard copy/paste).
+- [x] Japanese IME support (`SDL_StartTextInput`, `SDL_SetTextInputArea`, `SDL_EVENT_TEXT_EDITING` preedit rendering with underline/clause highlight).
+- [x] **Typography & IME** view showcasing font scale hierarchy, proportional/mono Latin + Japanese samples, wrapping, and interactive input fields.
 - **Exit criteria**: Smooth Japanese IME composition at the caret position without clipping or cursor drift; accurate selection and copy/paste.
 
 ### M3 — Data Table & Vector Charts

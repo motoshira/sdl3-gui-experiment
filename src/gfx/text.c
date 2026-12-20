@@ -214,6 +214,12 @@ static TTF_Font *get_font(TextEngine *te, FontRole role, int px_size) {
         }
     }
 
+    /* Tune line spacing for comfortable mixed Latin + Japanese wrapping. */
+    int target_skip = (int)lroundf((float)px_size * 1.42f);
+    if (target_skip > TTF_GetFontLineSkip(primary)) {
+        TTF_SetFontLineSkip(primary, target_skip);
+    }
+
     return primary;
 }
 
@@ -350,6 +356,13 @@ float text_line_height(TextEngine *te, FontRole role, float size_dp) {
     return (float)TTF_GetFontHeight(font) / te->scale;
 }
 
+float text_line_skip(TextEngine *te, FontRole role, float size_dp) {
+    int px_size = (int)lroundf(size_dp * te->scale);
+    TTF_Font *font = get_font(te, role, px_size);
+    if (!font) return size_dp * 1.42f;
+    return (float)TTF_GetFontLineSkip(font) / te->scale;
+}
+
 void text_measure(TextEngine *te, FontRole role, float size_dp, const char *utf8, float wrap_dp, float *out_w, float *out_h) {
     TTF_Text *t = get_cached_text(te, role, size_dp, utf8, wrap_dp);
     int w = 0, h = 0;
@@ -367,6 +380,127 @@ void text_draw(TextEngine *te, Canvas *cv, FontRole role, float size_dp, float x
     float px = floorf(x_dp * te->scale + 0.5f);
     float py = floorf(y_dp * te->scale + 0.5f);
     TTF_DrawRendererText(t, px, py);
+}
+
+int text_hit_test(TextEngine *te, FontRole role, float size_dp, const char *utf8, float wrap_dp, float x_dp, float y_dp) {
+    if (!utf8 || utf8[0] == '\0') return 0;
+    int len = (int)strlen(utf8);
+    TTF_Text *t = get_cached_text(te, role, size_dp, utf8, wrap_dp);
+    if (!t) return 0;
+
+    int px = (int)lroundf(x_dp * te->scale);
+    int py = (int)lroundf(y_dp * te->scale);
+    TTF_SubString sub;
+    memset(&sub, 0, sizeof sub);
+    if (!TTF_GetTextSubStringForPoint(t, px, py, &sub)) {
+        return (x_dp > 0.0f) ? len : 0;
+    }
+
+    if (sub.flags & TTF_SUBSTRING_TEXT_END) {
+        return len;
+    }
+    if (sub.length > 0) {
+        /* Place caret after cluster if click is in right half of glyph rect (except newline). */
+        bool is_nl = (sub.offset >= 0 && sub.offset < len && utf8[sub.offset] == '\n');
+        if (!is_nl && px >= sub.rect.x + sub.rect.w / 2) {
+            int next_off = sub.offset + sub.length;
+            return next_off <= len ? next_off : len;
+        }
+    }
+    if (sub.offset < 0) return 0;
+    if (sub.offset > len) return len;
+    return sub.offset;
+}
+
+SDL_FRect text_caret_rect(TextEngine *te, FontRole role, float size_dp, const char *utf8, float wrap_dp, int byte_offset) {
+    float lh = text_line_height(te, role, size_dp);
+    if (!utf8 || utf8[0] == '\0') {
+        return (SDL_FRect){0.0f, 0.0f, 1.5f, lh};
+    }
+    int len = (int)strlen(utf8);
+    if (byte_offset < 0) byte_offset = 0;
+    if (byte_offset > len) byte_offset = len;
+
+    TTF_Text *t = get_cached_text(te, role, size_dp, utf8, wrap_dp);
+    if (!t) {
+        return (SDL_FRect){0.0f, 0.0f, 1.5f, lh};
+    }
+
+    TTF_SubString sub;
+    memset(&sub, 0, sizeof sub);
+    if (!TTF_GetTextSubString(t, byte_offset, &sub)) {
+        return (SDL_FRect){0.0f, 0.0f, 1.5f, lh};
+    }
+
+    float inv = 1.0f / te->scale;
+    float cx = (float)sub.rect.x * inv;
+    float cy = (float)sub.rect.y * inv;
+    float ch = (sub.rect.h > 0) ? ((float)sub.rect.h * inv) : lh;
+
+    /* If caret is immediately after a trailing newline at end of text, advance to next line start. */
+    if (byte_offset == len && len > 0 && utf8[len - 1] == '\n') {
+        TTF_SubString prev;
+        memset(&prev, 0, sizeof prev);
+        if (TTF_GetTextSubString(t, len - 1, &prev) && sub.rect.y <= prev.rect.y) {
+            cx = 0.0f;
+            cy = (float)prev.rect.y * inv + text_line_skip(te, role, size_dp);
+        }
+    }
+
+    return (SDL_FRect){cx, cy, 1.5f, ch};
+}
+
+int text_selection_rects(TextEngine *te, FontRole role, float size_dp, const char *utf8, float wrap_dp, int start_byte, int end_byte, SDL_FRect *out_rects, int max_rects) {
+    if (!utf8 || !out_rects || max_rects <= 0) return 0;
+    int len = (int)strlen(utf8);
+    if (start_byte < 0) start_byte = 0;
+    if (end_byte > len) end_byte = len;
+    if (start_byte >= end_byte) return 0;
+
+    TTF_Text *t = get_cached_text(te, role, size_dp, utf8, wrap_dp);
+    if (!t) return 0;
+
+    int sub_count = 0;
+    TTF_SubString **subs = TTF_GetTextSubStringsForRange(t, start_byte, end_byte - start_byte, &sub_count);
+    if (!subs || sub_count <= 0) {
+        SDL_free(subs);
+        return 0;
+    }
+
+    float inv = 1.0f / te->scale;
+    int out_n = 0;
+    int cur_line = -1;
+
+    for (int i = 0; i < sub_count; i++) {
+        const TTF_SubString *s = subs[i];
+        if (!s) continue;
+        float rx = (float)s->rect.x * inv;
+        float ry = (float)s->rect.y * inv;
+        float rw = (float)s->rect.w * inv;
+        float rh = (float)s->rect.h * inv;
+        if (rw < 4.0f && s->length > 0 && s->offset >= 0 && s->offset < len && utf8[s->offset] == '\n') {
+            rw = 6.0f;
+        }
+        if (rh <= 0.0f) rh = text_line_height(te, role, size_dp);
+
+        if (out_n > 0 && s->line_index == cur_line) {
+            SDL_FRect *prev = &out_rects[out_n - 1];
+            float x0 = SDL_min(prev->x, rx);
+            float y0 = SDL_min(prev->y, ry);
+            float x1 = SDL_max(prev->x + prev->w, rx + rw);
+            float y1 = SDL_max(prev->y + prev->h, ry + rh);
+            prev->x = x0;
+            prev->y = y0;
+            prev->w = x1 - x0;
+            prev->h = y1 - y0;
+        } else if (out_n < max_rects) {
+            out_rects[out_n++] = (SDL_FRect){rx, ry, rw, rh};
+            cur_line = s->line_index;
+        }
+    }
+
+    SDL_free(subs);
+    return out_n;
 }
 
 const char *text_resolved_primary(const TextEngine *te, FontRole role) {
