@@ -13,6 +13,8 @@
 #define UI_MAX_STACK 64
 #define UI_MAX_STATES 512
 #define UI_STR_ARENA_CAP 32768
+#define UI_DATA_ARENA_CAP 16384
+#define UI_MAX_OVERLAYS 32
 #define UI_MAX_KEYS 16
 #define UI_TEXT_INPUT_CAP 256
 #define UI_IME_PREEDIT_CAP 256
@@ -165,8 +167,17 @@ typedef struct {
 } UiTextInputSpec;
 
 typedef struct UiNode UiNode;
+typedef struct Ui Ui;
 
-typedef struct Ui {
+typedef void (*UiCustomDrawFn)(Ui *ui, SDL_FRect rect, SDL_FRect clip, void *user);
+typedef void (*UiOverlayFn)(Ui *ui, void *user);
+
+typedef struct {
+    UiOverlayFn fn;
+    void *user;
+} UiOverlayItem;
+
+struct Ui {
     Canvas *cv;
     TextEngine *te;
     UiTheme theme;
@@ -175,8 +186,12 @@ typedef struct Ui {
     bool want_pointer_cursor;
     bool want_text_cursor;
     bool want_text_input;
+    bool wheel_consumed;
     uint64_t focused_id;
     bool focus_seen_this_frame;
+    uint64_t open_dropdown_id;
+    SDL_FRect active_overlay_rect;
+    bool active_overlay_valid;
     SDL_FRect ime_rect;
     float ime_cursor_x;
     uint64_t frame;
@@ -193,7 +208,13 @@ typedef struct Ui {
 
     char str_arena[UI_STR_ARENA_CAP];
     size_t str_used;
-} Ui;
+
+    uint8_t data_arena[UI_DATA_ARENA_CAP];
+    size_t data_used;
+
+    UiOverlayItem overlays[UI_MAX_OVERLAYS];
+    int overlay_count;
+};
 
 bool ui_init(Ui *ui, Canvas *cv, TextEngine *te);
 void ui_free(Ui *ui);
@@ -224,6 +245,17 @@ void ui_progress(Ui *ui, float ratio, float height_dp, Color fill_color);
 bool ui_button(Ui *ui, const char *id, const char *label, UiButtonKind kind, bool selected, const char *shortcut, UiSize w);
 bool ui_toggle(Ui *ui, const char *id, const char *label, const char *description, bool value);
 bool ui_text_input(Ui *ui, const char *id, const UiTextInputSpec *spec, const char *value, char *out_buf, size_t out_cap);
+bool ui_dropdown(Ui *ui, const char *id, const char *const *items, int count, int *in_out_selected, UiSize w);
+
+/* Custom drawing & deferred overlay (Z-layer) helpers */
+UiWidgetState *ui_get_state(Ui *ui, const char *id);
+UiWidgetState *ui_custom(Ui *ui, const char *id, UiSize w, UiSize h, UiCustomDrawFn fn, const void *data, size_t data_size);
+bool ui_state_hovered(const Ui *ui, const UiWidgetState *st);
+void ui_consume_wheel(Ui *ui);
+
+void ui_overlay_push(Ui *ui, UiOverlayFn fn, const void *data, size_t data_size);
+void ui_tooltip_draw(Ui *ui, float anchor_x, float anchor_y, const char *title,
+                     const char *const *lines, const Color *dots, int line_count);
 
 bool ui_has_focus(const Ui *ui);
 bool ui_is_focused(const Ui *ui, const char *id);

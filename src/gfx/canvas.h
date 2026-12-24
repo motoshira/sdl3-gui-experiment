@@ -67,7 +67,9 @@ void cv_shadow_rrect(Canvas *cv, float x, float y, float w, float h, float radiu
 
 void cv_disc(Canvas *cv, float cx, float cy, float r, Color c);
 void cv_ring(Canvas *cv, float cx, float cy, float r, float thickness, Color c);
+void cv_tri(Canvas *cv, float x0, float y0, float x1, float y1, float x2, float y2, Color c);
 void cv_line(Canvas *cv, float x0, float y0, float x1, float y1, float thickness, Color c);
+void cv_dashed_line(Canvas *cv, float x0, float y0, float x1, float y1, float thickness, float dash, float gap, Color c);
 void cv_polyline(Canvas *cv, const SDL_FPoint *pts, int count, float thickness, Color c);
 void cv_area(Canvas *cv, const SDL_FPoint *pts, int count, float baseline_y, Color top_c, Color bottom_c);
 

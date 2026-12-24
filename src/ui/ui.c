@@ -15,7 +15,8 @@ typedef enum {
     UI_NODE_DIVIDER,
     UI_NODE_SPACER,
     UI_NODE_PROGRESS,
-    UI_NODE_TEXT_INPUT
+    UI_NODE_TEXT_INPUT,
+    UI_NODE_CUSTOM
 } UiNodeKind;
 
 struct UiNode {
@@ -59,6 +60,8 @@ struct UiNode {
     bool flag;
     float ratio;
     UiButtonKind btn_kind;
+    UiCustomDrawFn custom_fn;
+    void *custom_user;
 };
 
 static uint64_t fnv1a_extend(uint64_t h, const char *s) {
@@ -84,6 +87,16 @@ static const char *ui_intern_str(Ui *ui, const char *s) {
     char *dst = ui->str_arena + ui->str_used;
     memcpy(dst, s, len);
     ui->str_used += len;
+    return dst;
+}
+
+static void *ui_alloc_data(Ui *ui, const void *src, size_t size) {
+    if (!src || size == 0) return NULL;
+    size_t aligned = (ui->data_used + 7u) & ~7u;
+    if (aligned + size > UI_DATA_ARENA_CAP) return NULL;
+    void *dst = ui->data_arena + aligned;
+    memcpy(dst, src, size);
+    ui->data_used = aligned + size;
     return dst;
 }
 
@@ -126,11 +139,22 @@ static bool point_in_rect(float x, float y, SDL_FRect r) {
 static bool hit_state(const Ui *ui, const UiWidgetState *st) {
     if (!st || !st->initialized || !ui->in.mouse_inside) return false;
     if (st->rect.w <= 0.0f || st->rect.h <= 0.0f) return false;
+    if (ui->active_overlay_valid && point_in_rect(ui->in.mouse_x, ui->in.mouse_y, ui->active_overlay_rect)) {
+        return false;
+    }
     if (!point_in_rect(ui->in.mouse_x, ui->in.mouse_y, st->rect)) return false;
     if (st->clip.w > 0.0f && st->clip.h > 0.0f && !point_in_rect(ui->in.mouse_x, ui->in.mouse_y, st->clip)) {
         return false;
     }
     return true;
+}
+
+bool ui_state_hovered(const Ui *ui, const UiWidgetState *st) {
+    return hit_state(ui, st);
+}
+
+void ui_consume_wheel(Ui *ui) {
+    if (ui) ui->wheel_consumed = true;
 }
 
 static float smooth_step(float cur, float target, float dt, float speed) {
@@ -187,12 +211,18 @@ void ui_begin(Ui *ui, const UiInput *in, const UiTheme *theme, bool shadows_enab
     ui->want_pointer_cursor = false;
     ui->want_text_cursor = false;
     ui->want_text_input = false;
+    ui->wheel_consumed = false;
     ui->focus_seen_this_frame = false;
     ui->frame++;
     ui->node_count = 0;
     ui->parent_depth = 0;
     ui->id_depth = 0;
     ui->str_used = 0;
+    ui->data_used = 0;
+    ui->overlay_count = 0;
+    if (ui->open_dropdown_id == 0) {
+        ui->active_overlay_valid = false;
+    }
 
     text_set_scale(ui->te, in->dpi_scale);
     text_begin_frame(ui->te);
@@ -238,10 +268,7 @@ void ui_box_begin(Ui *ui, const UiBoxSpec *spec) {
     n->scroll_y = spec->scroll_y;
     if (spec->scroll_y && spec->id) {
         n->state_id = ui_make_id(ui, spec->id);
-        UiWidgetState *st = find_state(ui, n->state_id, true);
-        if (st && hit_state(ui, st) && fabsf(ui->in.wheel_y) > 0.001f) {
-            st->scroll_target_y += ui->in.wheel_y * 42.0f;
-        }
+        find_state(ui, n->state_id, true);
     }
     if (ui->parent_depth < UI_MAX_STACK) {
         ui->parent_stack[ui->parent_depth++] = idx;
@@ -777,6 +804,285 @@ bool ui_text_input(Ui *ui, const char *id, const UiTextInputSpec *spec, const ch
     } else {
         n->h = ui_px(multiline ? 116.0f : (ui->theme.compact ? 34.0f : 38.0f));
     }
+    return changed;
+}
+
+UiWidgetState *ui_get_state(Ui *ui, const char *id) {
+    if (!ui) return NULL;
+    return find_state(ui, ui_make_id(ui, id), true);
+}
+
+UiWidgetState *ui_custom(Ui *ui, const char *id, UiSize w, UiSize h, UiCustomDrawFn fn, const void *data, size_t data_size) {
+    uint64_t sid = ui_make_id(ui, id);
+    UiWidgetState *st = find_state(ui, sid, true);
+    int idx = alloc_node(ui, UI_NODE_CUSTOM);
+    if (idx >= 0) {
+        UiNode *n = &ui->nodes[idx];
+        n->state_id = sid;
+        n->w = w;
+        n->h = h;
+        n->custom_fn = fn;
+        n->custom_user = ui_alloc_data(ui, data, data_size);
+    }
+    return st;
+}
+
+void ui_overlay_push(Ui *ui, UiOverlayFn fn, const void *data, size_t data_size) {
+    if (!ui || !fn || ui->overlay_count >= UI_MAX_OVERLAYS) return;
+    void *user = ui_alloc_data(ui, data, data_size);
+    ui->overlays[ui->overlay_count++] = (UiOverlayItem){.fn = fn, .user = user};
+}
+
+void ui_tooltip_draw(Ui *ui, float anchor_x, float anchor_y, const char *title,
+                     const char *const *lines, const Color *dots, int line_count) {
+    if (!ui) return;
+    const UiTheme *th = &ui->theme;
+    Canvas *cv = ui->cv;
+    TextEngine *te = ui->te;
+
+    float pad_x = 12.0f;
+    float pad_y = 9.0f;
+    float gap_y = 4.0f;
+    float title_h = 0.0f;
+    float max_w = 0.0f;
+
+    if (title && title[0] != '\0') {
+        float tw = 0.0f;
+        text_measure(te, FONT_UI_BOLD, 12.0f, title, 0.0f, &tw, &title_h);
+        if (tw > max_w) max_w = tw;
+    }
+
+    float line_hs[12];
+    int n_lines = SDL_clamp(line_count, 0, 12);
+    float total_lines_h = 0.0f;
+    for (int i = 0; i < n_lines; i++) {
+        float lw = 0.0f, lh = 0.0f;
+        const char *txt = (lines && lines[i]) ? lines[i] : "";
+        text_measure(te, FONT_MONO, 11.5f, txt, 0.0f, &lw, &lh);
+        float extra = (dots != NULL && dots[i].a > 0.01f) ? 14.0f : 0.0f;
+        if (lw + extra > max_w) max_w = lw + extra;
+        line_hs[i] = lh;
+        total_lines_h += lh + (i > 0 ? gap_y : 0.0f);
+    }
+
+    float box_w = SDL_max(120.0f, max_w + pad_x * 2.0f);
+    float box_h = pad_y * 2.0f + title_h + (title_h > 0.0f && n_lines > 0 ? 6.0f : 0.0f) + total_lines_h;
+
+    float x = anchor_x + 14.0f;
+    float y = anchor_y - box_h * 0.5f;
+    if (x + box_w > ui->in.viewport_w - 10.0f) {
+        x = anchor_x - box_w - 14.0f;
+    }
+    x = SDL_clamp(x, 8.0f, SDL_max(8.0f, ui->in.viewport_w - box_w - 8.0f));
+    y = SDL_clamp(y, 8.0f, SDL_max(8.0f, ui->in.viewport_h - box_h - 8.0f));
+
+    if (ui->shadows_enabled) {
+        cv_shadow_rrect(cv, x, y, box_w, box_h, th->radius_sm, 10.0f, th->shadow);
+    }
+    Color bg = th->dark ? color_mix(th->surface, color_hex(0x0B0F17, 1.0f), 0.35f) : th->surface;
+    cv_rrect(cv, x, y, box_w, box_h, th->radius_sm, bg);
+    cv_rrect_stroke(cv, x, y, box_w, box_h, th->radius_sm, 1.0f, th->border_strong);
+
+    float cy = y + pad_y;
+    if (title && title[0] != '\0') {
+        text_draw(te, cv, FONT_UI_BOLD, 12.0f, x + pad_x, cy, 0.0f, th->text, title);
+        cy += title_h + 6.0f;
+    }
+    for (int i = 0; i < n_lines; i++) {
+        const char *txt = (lines && lines[i]) ? lines[i] : "";
+        float tx = x + pad_x;
+        if (dots && dots[i].a > 0.01f) {
+            cv_disc(cv, x + pad_x + 4.0f, cy + line_hs[i] * 0.5f, 3.5f, dots[i]);
+            tx += 14.0f;
+        }
+        text_draw(te, cv, FONT_MONO, 11.5f, tx, cy, 0.0f, th->text_secondary, txt);
+        cy += line_hs[i] + gap_y;
+    }
+}
+
+typedef struct {
+    const char *label;
+    bool open;
+    float hover_t;
+} DropdownTriggerData;
+
+static void draw_dropdown_trigger(Ui *ui, SDL_FRect rect, SDL_FRect clip, void *user) {
+    (void)clip;
+    const DropdownTriggerData *d = user;
+    const UiTheme *th = &ui->theme;
+    Canvas *cv = ui->cv;
+    TextEngine *te = ui->te;
+
+    Color base = d->open ? th->accent_soft : th->surface_alt;
+    Color bg = color_mix(base, th->surface_hover, d->hover_t * 0.85f);
+    Color bd = d->open ? th->accent : color_mix(th->border, th->border_strong, d->hover_t);
+    Color fg = d->open ? th->accent : th->text;
+
+    cv_rrect(cv, rect.x, rect.y, rect.w, rect.h, th->radius_sm, bg);
+    cv_rrect_stroke(cv, rect.x, rect.y, rect.w, rect.h, th->radius_sm, 1.0f, bd);
+
+    float th_px = 0.0f;
+    text_measure(te, FONT_UI, 13.0f, d->label, 0.0f, NULL, &th_px);
+    text_draw(te, cv, FONT_UI, 13.0f, rect.x + 12.0f, rect.y + (rect.h - th_px) * 0.5f, 0.0f, fg, d->label);
+
+    /* Caret chevron on right */
+    float cx = rect.x + rect.w - 15.0f;
+    float cy = rect.y + rect.h * 0.5f;
+    if (d->open) {
+        cv_tri(cv, cx - 4.0f, cy + 2.0f, cx + 4.0f, cy + 2.0f, cx, cy - 3.0f, fg);
+    } else {
+        cv_tri(cv, cx - 4.0f, cy - 2.0f, cx + 4.0f, cy - 2.0f, cx, cy + 3.0f, th->text_muted);
+    }
+}
+
+#define UI_DROPDOWN_MAX_ITEMS 12
+
+typedef struct {
+    SDL_FRect menu_rect;
+    int count;
+    int selected;
+    int hovered;
+    float item_h;
+    const char *items[UI_DROPDOWN_MAX_ITEMS];
+} DropdownMenuOverlay;
+
+static void draw_dropdown_overlay(Ui *ui, void *user) {
+    const DropdownMenuOverlay *m = user;
+    const UiTheme *th = &ui->theme;
+    Canvas *cv = ui->cv;
+    TextEngine *te = ui->te;
+    SDL_FRect r = m->menu_rect;
+
+    if (ui->shadows_enabled) {
+        cv_shadow_rrect(cv, r.x, r.y, r.w, r.h, th->radius_sm, 12.0f, th->shadow);
+    }
+    cv_rrect(cv, r.x, r.y, r.w, r.h, th->radius_sm, th->surface);
+    cv_rrect_stroke(cv, r.x, r.y, r.w, r.h, th->radius_sm, 1.0f, th->border_strong);
+
+    float y = r.y + 4.0f;
+    for (int i = 0; i < m->count; i++) {
+        bool sel = (i == m->selected);
+        bool hov = (i == m->hovered);
+        if (sel || hov) {
+            Color bg = sel ? th->accent_soft : th->surface_hover;
+            cv_rrect(cv, r.x + 4.0f, y, r.w - 8.0f, m->item_h, 4.0f, bg);
+        }
+        FontRole role = sel ? FONT_UI_BOLD : FONT_UI;
+        Color fg = sel ? th->accent : th->text;
+        float th_px = 0.0f;
+        text_measure(te, role, 12.5f, m->items[i], 0.0f, NULL, &th_px);
+        text_draw(te, cv, role, 12.5f, r.x + 12.0f, y + (m->item_h - th_px) * 0.5f, 0.0f, fg, m->items[i]);
+        if (sel) {
+            cv_disc(cv, r.x + r.w - 14.0f, y + m->item_h * 0.5f, 3.0f, th->accent);
+        }
+        y += m->item_h;
+    }
+}
+
+bool ui_dropdown(Ui *ui, const char *id, const char *const *items, int count, int *in_out_selected, UiSize w) {
+    if (!ui || !items || count <= 0 || !in_out_selected) return false;
+    int n = SDL_min(count, UI_DROPDOWN_MAX_ITEMS);
+    int sel = SDL_clamp(*in_out_selected, 0, n - 1);
+
+    uint64_t sid = ui_make_id(ui, id);
+    UiWidgetState *st = find_state(ui, sid, true);
+    bool open = (ui->open_dropdown_id == sid);
+    bool changed = false;
+
+    /* Compute trigger hover directly (dropdown trigger must stay clickable when its own menu is open) */
+    bool trigger_hov = false;
+    if (st && st->initialized && ui->in.mouse_inside &&
+        point_in_rect(ui->in.mouse_x, ui->in.mouse_y, st->rect) &&
+        (st->clip.w <= 0.0f || point_in_rect(ui->in.mouse_x, ui->in.mouse_y, st->clip))) {
+        if (!ui->active_overlay_valid || open || !point_in_rect(ui->in.mouse_x, ui->in.mouse_y, ui->active_overlay_rect)) {
+            trigger_hov = true;
+        }
+    }
+
+    if (st) {
+        if (trigger_hov) ui->want_pointer_cursor = true;
+        st->hover_t = smooth_step(st->hover_t, trigger_hov ? 1.0f : 0.0f, ui->in.dt, 18.0f);
+    }
+
+    if (open && st && st->initialized) {
+        float item_h = ui->theme.compact ? 28.0f : 32.0f;
+        float menu_h = item_h * (float)n + 8.0f;
+        float menu_w = SDL_max(st->rect.w, 150.0f);
+        float mx = st->rect.x;
+        float my = st->rect.y + st->rect.h + 4.0f;
+        if (my + menu_h > ui->in.viewport_h - 8.0f) {
+            my = SDL_max(8.0f, st->rect.y - menu_h - 4.0f);
+        }
+        if (mx + menu_w > ui->in.viewport_w - 8.0f) {
+            mx = SDL_max(8.0f, ui->in.viewport_w - menu_w - 8.0f);
+        }
+        SDL_FRect menu_rect = {mx, my, menu_w, menu_h};
+        ui->active_overlay_rect = menu_rect;
+        ui->active_overlay_valid = true;
+
+        int hovered_item = -1;
+        if (ui->in.mouse_inside && point_in_rect(ui->in.mouse_x, ui->in.mouse_y, menu_rect)) {
+            ui->want_pointer_cursor = true;
+            float rel_y = ui->in.mouse_y - (menu_rect.y + 4.0f);
+            int idx = (int)floorf(rel_y / item_h);
+            if (idx >= 0 && idx < n) hovered_item = idx;
+        }
+
+        bool close_now = false;
+        for (int k = 0; k < ui->in.key_count; k++) {
+            if (ui->in.keys[k].key == UI_KEY_ESCAPE) close_now = true;
+        }
+
+        if (ui->in.mouse_released && hovered_item >= 0) {
+            if (*in_out_selected != hovered_item) {
+                *in_out_selected = hovered_item;
+                sel = hovered_item;
+                changed = true;
+            }
+            close_now = true;
+        } else if (ui->in.mouse_pressed && hovered_item < 0 && !trigger_hov) {
+            close_now = true;
+        } else if (ui->in.mouse_released && trigger_hov) {
+            close_now = true;
+        }
+
+        if (close_now) {
+            ui->open_dropdown_id = 0;
+            ui->active_overlay_valid = false;
+            open = false;
+        } else {
+            DropdownMenuOverlay ov = {
+                .menu_rect = menu_rect,
+                .count = n,
+                .selected = sel,
+                .hovered = hovered_item,
+                .item_h = item_h
+            };
+            for (int i = 0; i < n; i++) ov.items[i] = ui_intern_str(ui, items[i]);
+            ui_overlay_push(ui, draw_dropdown_overlay, &ov, sizeof ov);
+        }
+    } else if (trigger_hov && ui->in.mouse_released) {
+        ui->open_dropdown_id = sid;
+        open = true;
+    }
+
+    float h = ui->theme.compact ? 30.0f : 34.0f;
+    if (w.kind == UI_SIZE_FIT) {
+        float max_tw = 0.0f;
+        for (int i = 0; i < n; i++) {
+            float tw = 0.0f;
+            text_measure(ui->te, FONT_UI, 13.0f, items[i], 0.0f, &tw, NULL);
+            if (tw > max_tw) max_tw = tw;
+        }
+        w = ui_px(SDL_max(120.0f, max_tw + 38.0f));
+    }
+
+    DropdownTriggerData td = {
+        .label = ui_intern_str(ui, items[sel]),
+        .open = open,
+        .hover_t = st ? st->hover_t : 0.0f
+    };
+    ui_custom(ui, id, w, ui_px(h), draw_dropdown_trigger, &td, sizeof td);
     return changed;
 }
 
@@ -1435,13 +1741,38 @@ static void draw_node(Ui *ui, int idx, SDL_FRect clip) {
         break;
     }
 
+    case UI_NODE_CUSTOM:
+        if (n->custom_fn) {
+            n->custom_fn(ui, n->rect, clip, n->custom_user);
+        }
+        break;
+
     case UI_NODE_SPACER:
         break;
     }
 }
 
+static bool dispatch_scroll_wheel(Ui *ui, int idx) {
+    UiNode *n = &ui->nodes[idx];
+    for (int c = n->first_child; c >= 0; c = ui->nodes[c].next_sibling) {
+        if (dispatch_scroll_wheel(ui, c)) return true;
+    }
+    if (n->kind == UI_NODE_BOX && n->scroll_y && n->state_id != 0) {
+        UiWidgetState *st = find_state(ui, n->state_id, false);
+        if (st && hit_state(ui, st)) {
+            st->scroll_target_y += ui->in.wheel_y * 42.0f;
+            return true;
+        }
+    }
+    return false;
+}
+
 void ui_end(Ui *ui) {
     if (ui->node_count <= 0) return;
+
+    if (!ui->wheel_consumed && fabsf(ui->in.wheel_y) > 0.001f) {
+        dispatch_scroll_wheel(ui, 0);
+    }
 
     measure_w(ui, 0);
     layout_x(ui, 0, 0.0f, ui->in.viewport_w);
@@ -1450,6 +1781,14 @@ void ui_end(Ui *ui) {
 
     SDL_FRect root_clip = {0.0f, 0.0f, ui->in.viewport_w, ui->in.viewport_h};
     draw_node(ui, 0, root_clip);
+
+    /* Deferred overlays (tooltips, popovers, dropdown menus) rendered above all clipped containers */
+    for (int i = 0; i < ui->overlay_count; i++) {
+        if (ui->overlays[i].fn) {
+            ui->overlays[i].fn(ui, ui->overlays[i].user);
+        }
+    }
+
     cv_flush(ui->cv);
 
     if (ui->focused_id != 0 && !ui->focus_seen_this_frame) {

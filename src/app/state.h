@@ -39,6 +39,39 @@ typedef enum {
     FILTER_WARNING = 2
 } OverviewFilter;
 
+typedef enum {
+    TABLE_COL_ID = 0,
+    TABLE_COL_NAME = 1,
+    TABLE_COL_REGION = 2,
+    TABLE_COL_STATUS = 3,
+    TABLE_COL_LATENCY = 4,
+    TABLE_COL_THROUGHPUT = 5,
+    TABLE_COL_DELTA = 6,
+    TABLE_COL_COUNT = 7
+} TableSortCol;
+
+typedef enum {
+    TABLE_FILTER_ALL = 0,
+    TABLE_FILTER_HEALTHY = 1,
+    TABLE_FILTER_DEGRADED = 2,
+    TABLE_FILTER_CRITICAL = 3,
+    TABLE_FILTER_COUNT = 4
+} TableStatusFilter;
+
+typedef enum {
+    CHART_KIND_AREA = 0,
+    CHART_KIND_LINE = 1,
+    CHART_KIND_BAR = 2,
+    CHART_KIND_COUNT = 3
+} ChartKind;
+
+typedef enum {
+    CHART_DS_TELEMETRY = 0,
+    CHART_DS_TRAFFIC = 1,
+    CHART_DS_MEMORY = 2,
+    CHART_DS_COUNT = 3
+} ChartDataset;
+
 typedef struct {
     const char *id;
     const char *title;
@@ -65,6 +98,19 @@ typedef struct {
     char typo_notes[APP_NOTES_MAX];
     bool typo_narrow_wrap;
 
+    /* Data Table view state */
+    TableSortCol table_sort_col;
+    bool table_sort_asc;
+    int table_selected_id;
+    TableStatusFilter table_filter;
+
+    /* Vector Charts view state */
+    ChartKind chart_kind;
+    ChartDataset chart_dataset;
+    uint32_t chart_series_mask;
+    bool chart_show_grid;
+    bool chart_show_points;
+
     int action_count;
     char last_event[128];
 } AppState;
@@ -83,7 +129,16 @@ typedef enum {
     ACT_RESET_OVERVIEW,
     ACT_SET_TEXT,
     ACT_TOGGLE_TYPO_WRAP,
-    ACT_RESET_TYPOGRAPHY
+    ACT_RESET_TYPOGRAPHY,
+    ACT_TABLE_SORT,
+    ACT_TABLE_SELECT,
+    ACT_TABLE_SET_FILTER,
+    ACT_TABLE_RESET,
+    ACT_CHART_SET_KIND,
+    ACT_CHART_SET_DATASET,
+    ACT_CHART_TOGGLE_SERIES,
+    ACT_CHART_TOGGLE_GRID,
+    ACT_CHART_TOGGLE_POINTS
 } AppActionKind;
 
 typedef struct {

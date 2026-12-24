@@ -36,9 +36,9 @@ The application provides a tool-style global navigation shell switching between 
 - **Exit criteria**: Smooth Japanese IME composition at the caret position without clipping or cursor drift; accurate selection and copy/paste.
 
 ### M3 — Data Table & Vector Charts
-- [ ] **Data Table** view: sticky header, right-aligned numeric columns, sortable headers, row hover/selection, mouse-wheel scrolling.
-- [ ] **Vector Charts** view: crisp anti-aliased line/area/bar charts on `Canvas`, axis ticks/labels, legend, interactive hover crosshair and floating tooltip.
-- [ ] Overlay/Z-layer support for tooltips and dropdowns.
+- [x] **Data Table** view: sticky header, right-aligned numeric columns, sortable headers, row hover/selection, mouse-wheel scrolling.
+- [x] **Vector Charts** view: crisp anti-aliased line/area/bar charts on `Canvas`, axis ticks/labels, legend, interactive hover crosshair and floating tooltip.
+- [x] Overlay/Z-layer support for tooltips and dropdowns.
 - **Exit criteria**: Smooth interaction on 100+ table rows and responsive vector charts with accurate hit-testing.
 
 ### M4 — Workbench Integration & Evaluation Report
