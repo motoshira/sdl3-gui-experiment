@@ -2,6 +2,8 @@
 #include "util/utf8.h"
 
 #include <math.h>
+#include <stdalign.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,20 +85,17 @@ static uint64_t ui_make_id(const Ui *ui, const char *local) {
 static const char *ui_intern_str(Ui *ui, const char *s) {
     if (!s) return "";
     size_t len = strlen(s) + 1;
-    if (ui->str_used + len > UI_STR_ARENA_CAP) return "";
-    char *dst = ui->str_arena + ui->str_used;
+    char *dst = arena_alloc(&ui->str_arena, len, 1u);
+    if (!dst) return "";
     memcpy(dst, s, len);
-    ui->str_used += len;
     return dst;
 }
 
 static void *ui_alloc_data(Ui *ui, const void *src, size_t size) {
     if (!src || size == 0) return NULL;
-    size_t aligned = (ui->data_used + 7u) & ~7u;
-    if (aligned + size > UI_DATA_ARENA_CAP) return NULL;
-    void *dst = ui->data_arena + aligned;
+    void *dst = arena_alloc(&ui->data_arena, size, alignof(max_align_t));
+    if (!dst) return NULL;
     memcpy(dst, src, size);
-    ui->data_used = aligned + size;
     return dst;
 }
 
@@ -196,12 +195,20 @@ bool ui_init(Ui *ui, Canvas *cv, TextEngine *te) {
     ui->cv = cv;
     ui->te = te;
     ui->nodes = malloc(sizeof(UiNode) * UI_MAX_NODES);
-    return ui->nodes != NULL;
+    if (!ui->nodes) return false;
+    if (!arena_init(&ui->str_arena, UI_STR_ARENA_CAP) ||
+        !arena_init(&ui->data_arena, UI_DATA_ARENA_CAP)) {
+        ui_free(ui);
+        return false;
+    }
+    return true;
 }
 
 void ui_free(Ui *ui) {
     free(ui->nodes);
     ui->nodes = NULL;
+    arena_free(&ui->str_arena);
+    arena_free(&ui->data_arena);
 }
 
 void ui_begin(Ui *ui, const UiInput *in, const UiTheme *theme, bool shadows_enabled) {
@@ -217,8 +224,8 @@ void ui_begin(Ui *ui, const UiInput *in, const UiTheme *theme, bool shadows_enab
     ui->node_count = 0;
     ui->parent_depth = 0;
     ui->id_depth = 0;
-    ui->str_used = 0;
-    ui->data_used = 0;
+    arena_reset(&ui->str_arena);
+    arena_reset(&ui->data_arena);
     ui->overlay_count = 0;
     if (ui->open_dropdown_id == 0) {
         ui->active_overlay_valid = false;
@@ -821,8 +828,14 @@ UiWidgetState *ui_custom(Ui *ui, const char *id, UiSize w, UiSize h, UiCustomDra
         n->state_id = sid;
         n->w = w;
         n->h = h;
-        n->custom_fn = fn;
-        n->custom_user = ui_alloc_data(ui, data, data_size);
+        void *user = ui_alloc_data(ui, data, data_size);
+        if (data && data_size > 0 && !user) {
+            n->custom_fn = NULL;
+            n->custom_user = NULL;
+        } else {
+            n->custom_fn = fn;
+            n->custom_user = user;
+        }
     }
     return st;
 }
@@ -830,6 +843,7 @@ UiWidgetState *ui_custom(Ui *ui, const char *id, UiSize w, UiSize h, UiCustomDra
 void ui_overlay_push(Ui *ui, UiOverlayFn fn, const void *data, size_t data_size) {
     if (!ui || !fn || ui->overlay_count >= UI_MAX_OVERLAYS) return;
     void *user = ui_alloc_data(ui, data, data_size);
+    if (data && data_size > 0 && !user) return;
     ui->overlays[ui->overlay_count++] = (UiOverlayItem){.fn = fn, .user = user};
 }
 

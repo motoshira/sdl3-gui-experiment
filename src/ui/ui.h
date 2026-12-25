@@ -4,6 +4,7 @@
 #include "gfx/canvas.h"
 #include "gfx/text.h"
 #include "ui/theme.h"
+#include "util/arena.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -12,8 +13,8 @@
 #define UI_MAX_NODES 1024
 #define UI_MAX_STACK 64
 #define UI_MAX_STATES 512
-#define UI_STR_ARENA_CAP 32768
-#define UI_DATA_ARENA_CAP 16384
+#define UI_STR_ARENA_CAP 32768 /* Initial chunk capacity for per-frame string arena */
+#define UI_DATA_ARENA_CAP 16384 /* Initial chunk capacity for per-frame data arena */
 #define UI_MAX_OVERLAYS 32
 #define UI_MAX_KEYS 16
 #define UI_TEXT_INPUT_CAP 256
@@ -206,11 +207,8 @@ struct Ui {
 
     UiWidgetState states[UI_MAX_STATES];
 
-    char str_arena[UI_STR_ARENA_CAP];
-    size_t str_used;
-
-    uint8_t data_arena[UI_DATA_ARENA_CAP];
-    size_t data_used;
+    Arena str_arena;
+    Arena data_arena;
 
     UiOverlayItem overlays[UI_MAX_OVERLAYS];
     int overlay_count;

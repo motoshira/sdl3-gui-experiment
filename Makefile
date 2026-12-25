@@ -29,7 +29,17 @@ capture: $(BIN)
 	./$(BIN) --capture captures/m3_charts_dark.bmp --dark --route charts --size 1280x860
 	./$(BIN) --capture captures/m3_charts_light.bmp --light --route charts --size 1280x860
 
+TEST_CFLAGS := -O1 -g -std=c11 -Wall -Wextra -Wpedantic -fsanitize=address,undefined -Isrc
+TEST_BINS := build/tests/test_arena
+
+build/tests/test_arena: tests/test_arena.c src/util/arena.c src/util/arena.h
+	@mkdir -p $(dir $@)
+	$(CC) $(TEST_CFLAGS) tests/test_arena.c src/util/arena.c -o $@
+
+test: $(TEST_BINS)
+	./build/tests/test_arena
+
 clean:
 	rm -rf build
 
-.PHONY: run capture clean
+.PHONY: run capture test clean
