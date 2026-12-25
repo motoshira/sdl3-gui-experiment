@@ -27,8 +27,8 @@ static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
         .title = "Japanese IME Composition",
         .summary = "Preedit underline rendering, caret hit-testing via TTF_GetTextSubStringForPoint, and candidate rect sync.",
         .tag = "M2",
-        .status = CARD_STATUS_WARNING,
-        .progress = 20,
+        .status = CARD_STATUS_READY,
+        .progress = 100,
         .pinned = false
     },
     {
@@ -36,8 +36,8 @@ static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
         .title = "Virtual Data Table",
         .summary = "Sticky column header, right-aligned numeric columns, click-to-sort, and smooth wheel scrolling.",
         .tag = "M3",
-        .status = CARD_STATUS_ACTIVE,
-        .progress = 35,
+        .status = CARD_STATUS_READY,
+        .progress = 100,
         .pinned = false
     },
     {
@@ -45,8 +45,8 @@ static const ProjectCard DEFAULT_CARDS[APP_CARD_COUNT] = {
         .title = "Vector Chart Canvas",
         .summary = "Anti-aliased polylines, area fills, grid ticks, and hover tooltips rendered via SDL_RenderGeometry.",
         .tag = "M3",
-        .status = CARD_STATUS_ACTIVE,
-        .progress = 45,
+        .status = CARD_STATUS_READY,
+        .progress = 100,
         .pinned = false
     },
     {
@@ -115,6 +115,15 @@ void app_state_init(AppState *st, bool dark_theme) {
     st->filter = FILTER_ALL;
     memcpy(st->cards, DEFAULT_CARDS, sizeof st->cards);
     reset_typo_defaults(st);
+    st->table_sort_col = TABLE_COL_ID;
+    st->table_sort_asc = true;
+    st->table_selected_id = 1001;
+    st->table_filter = TABLE_FILTER_ALL;
+    st->chart_kind = CHART_KIND_AREA;
+    st->chart_dataset = CHART_DS_TELEMETRY;
+    st->chart_series_mask = 0x7u;
+    st->chart_show_grid = true;
+    st->chart_show_points = true;
     set_log(st, "Ready — Use 1-5 to switch views, T for theme, B for sidebar");
 }
 
@@ -219,6 +228,101 @@ void app_state_dispatch(AppState *st, const AppAction *act) {
     case ACT_RESET_TYPOGRAPHY:
         reset_typo_defaults(st);
         set_log(st, "Reset typography & IME sample fields");
+        break;
+
+    case ACT_TABLE_SORT:
+        if (act->param >= 0 && act->param < TABLE_COL_COUNT) {
+            TableSortCol col = (TableSortCol)act->param;
+            if (st->table_sort_col == col) {
+                st->table_sort_asc = !st->table_sort_asc;
+            } else {
+                st->table_sort_col = col;
+                st->table_sort_asc = (col == TABLE_COL_ID || col == TABLE_COL_NAME || col == TABLE_COL_REGION);
+            }
+            static const char *const CNAMES[TABLE_COL_COUNT] = {
+                "ID", "Service", "Region", "Status", "P95 Latency", "Throughput", "Delta"
+            };
+            char buf[128];
+            snprintf(buf, sizeof buf, "Sorted table by %s (%s)",
+                     CNAMES[col], st->table_sort_asc ? "ASC" : "DESC");
+            set_log(st, buf);
+        }
+        break;
+
+    case ACT_TABLE_SELECT:
+        st->table_selected_id = act->param;
+        {
+            char buf[128];
+            snprintf(buf, sizeof buf, "Selected record #%d", act->param);
+            set_log(st, buf);
+        }
+        break;
+
+    case ACT_TABLE_SET_FILTER:
+        if (act->param >= 0 && act->param < TABLE_FILTER_COUNT) {
+            st->table_filter = (TableStatusFilter)act->param;
+            static const char *const FNAMES[TABLE_FILTER_COUNT] = {
+                "All Status", "Healthy", "Degraded", "Critical"
+            };
+            char buf[128];
+            snprintf(buf, sizeof buf, "Table filter -> %s", FNAMES[st->table_filter]);
+            set_log(st, buf);
+        }
+        break;
+
+    case ACT_TABLE_RESET:
+        st->table_sort_col = TABLE_COL_ID;
+        st->table_sort_asc = true;
+        st->table_selected_id = 1001;
+        st->table_filter = TABLE_FILTER_ALL;
+        set_log(st, "Reset data table sort and filter");
+        break;
+
+    case ACT_CHART_SET_KIND:
+        if (act->param >= 0 && act->param < CHART_KIND_COUNT) {
+            st->chart_kind = (ChartKind)act->param;
+            static const char *const KNAMES[CHART_KIND_COUNT] = {
+                "Area + Line", "Multi-Series Line", "Grouped Bar"
+            };
+            char buf[128];
+            snprintf(buf, sizeof buf, "Chart mode -> %s", KNAMES[st->chart_kind]);
+            set_log(st, buf);
+        }
+        break;
+
+    case ACT_CHART_SET_DATASET:
+        if (act->param >= 0 && act->param < CHART_DS_COUNT) {
+            st->chart_dataset = (ChartDataset)act->param;
+            static const char *const DNAMES[CHART_DS_COUNT] = {
+                "Render Telemetry", "API Traffic", "Memory Profile"
+            };
+            char buf[128];
+            snprintf(buf, sizeof buf, "Chart dataset -> %s", DNAMES[st->chart_dataset]);
+            set_log(st, buf);
+        }
+        break;
+
+    case ACT_CHART_TOGGLE_SERIES:
+        if (act->param >= 0 && act->param < 3) {
+            uint32_t bit = 1u << (unsigned)act->param;
+            uint32_t next = st->chart_series_mask ^ bit;
+            if (next != 0) { /* Keep at least one series visible */
+                st->chart_series_mask = next;
+                char buf[128];
+                snprintf(buf, sizeof buf, "Toggled chart series #%d", act->param + 1);
+                set_log(st, buf);
+            }
+        }
+        break;
+
+    case ACT_CHART_TOGGLE_GRID:
+        st->chart_show_grid = !st->chart_show_grid;
+        set_log(st, st->chart_show_grid ? "Chart grid enabled" : "Chart grid hidden");
+        break;
+
+    case ACT_CHART_TOGGLE_POINTS:
+        st->chart_show_points = !st->chart_show_points;
+        set_log(st, st->chart_show_points ? "Chart point markers enabled" : "Chart point markers hidden");
         break;
 
     case ACT_NONE:

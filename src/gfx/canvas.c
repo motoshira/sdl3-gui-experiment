@@ -346,6 +346,12 @@ void cv_ring(Canvas *cv, float cx, float cy, float r, float thickness, Color c) 
     }
 }
 
+void cv_tri(Canvas *cv, float x0, float y0, float x1, float y1, float x2, float y2, Color c) {
+    if (c.a <= 0.0f) return;
+    float s = cv->scale;
+    tri_px(cv, x0 * s, y0 * s, c, x1 * s, y1 * s, c, x2 * s, y2 * s, c);
+}
+
 void cv_line(Canvas *cv, float x0, float y0, float x1, float y1, float thickness, Color c) {
     if (thickness <= 0.0f || c.a <= 0.0f) return;
     float s = cv->scale;
@@ -380,6 +386,21 @@ void cv_line(Canvas *cv, float x0, float y0, float x1, float y1, float thickness
             bx - nx * core, by - ny * core, c,
             bx - nx * outer, by - ny * outer, zero,
             ax - nx * outer, ay - ny * outer, zero);
+}
+
+void cv_dashed_line(Canvas *cv, float x0, float y0, float x1, float y1, float thickness, float dash, float gap, Color c) {
+    if (thickness <= 0.0f || dash <= 0.0f || c.a <= 0.0f) return;
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float len = sqrtf(dx * dx + dy * dy);
+    if (len < 1e-3f) return;
+    float ux = dx / len;
+    float uy = dy / len;
+    float step = dash + SDL_max(0.0f, gap);
+    for (float d = 0.0f; d < len; d += step) {
+        float d1 = SDL_min(len, d + dash);
+        cv_line(cv, x0 + ux * d, y0 + uy * d, x0 + ux * d1, y0 + uy * d1, thickness, c);
+    }
 }
 
 void cv_polyline(Canvas *cv, const SDL_FPoint *pts, int count, float thickness, Color c) {

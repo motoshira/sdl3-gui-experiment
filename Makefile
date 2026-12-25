@@ -24,6 +24,10 @@ capture: $(BIN)
 	./$(BIN) --capture captures/m1_light.bmp --light
 	./$(BIN) --capture captures/m2_typography_dark.bmp --dark --route typography --size 1280x960
 	./$(BIN) --capture captures/m2_typography_light.bmp --light --route typography --size 1280x960
+	./$(BIN) --capture captures/m3_table_dark.bmp --dark --route table --size 1280x860
+	./$(BIN) --capture captures/m3_table_light.bmp --light --route table --size 1280x860
+	./$(BIN) --capture captures/m3_charts_dark.bmp --dark --route charts --size 1280x860
+	./$(BIN) --capture captures/m3_charts_light.bmp --light --route charts --size 1280x860
 
 clean:
 	rm -rf build
