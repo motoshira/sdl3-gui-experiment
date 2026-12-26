@@ -59,6 +59,7 @@ void arena_free(Arena *a) {
 void *arena_alloc(Arena *a, size_t size, size_t align) {
     if (!a || size == 0) return NULL;
     if (align == 0) align = 1u;
+    if ((align & (align - 1u)) != 0u || align > alignof(max_align_t)) return NULL;
     size_t mask = align - 1u;
 
     ArenaChunk *c = a->current ? a->current : a->head;
