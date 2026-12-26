@@ -17,6 +17,6 @@ Guidelines and conventions for AI agents and contributors working in `sdl3-gui-e
 ## Architecture & Build Rules
 
 1. **Pure C11, zero external libraries beyond SDL3**: Link only `sdl3`, `sdl3-ttf`, and standard C11 libraries.
-2. **Strict warning discipline**: Code must build cleanly with `make` (`-std=c11 -Wall -Wextra -Wpedantic`, zero warnings).
+2. **Strict warning discipline**: Code must build cleanly with `make` (`-std=c11 -Wall -Wextra -Wpedantic`, zero warnings) and pass `make test` and `make lint`.
 3. **MVP layer separation**: `src/app/state.{h,c}` must not include SDL headers or touch rendering APIs. Views read `const AppState *` and emit typed actions into `ActionQueue`.
 4. **Visual verification**: Verify layout and theme changes using `--capture` in both Dark and Light modes.

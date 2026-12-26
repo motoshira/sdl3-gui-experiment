@@ -22,6 +22,7 @@ No third-party C libraries are required.
 ```sh
 make
 make test
+make lint
 make run
 ```
 

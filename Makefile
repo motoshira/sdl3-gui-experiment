@@ -41,7 +41,10 @@ build/tests/test_arena: tests/test_arena.c src/util/arena.c src/util/arena.h
 test: $(TEST_BINS)
 	./build/tests/test_arena
 
+lint:
+	@sh scripts/lint_alloc.sh
+
 clean:
 	rm -rf build
 
-.PHONY: run capture test clean
+.PHONY: run capture test lint clean
