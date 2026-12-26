@@ -194,7 +194,7 @@ bool ui_init(Ui *ui, Canvas *cv, TextEngine *te) {
     memset(ui, 0, sizeof *ui);
     ui->cv = cv;
     ui->te = te;
-    ui->nodes = malloc(sizeof(UiNode) * UI_MAX_NODES);
+    ui->nodes = malloc(sizeof(UiNode) * UI_MAX_NODES); /* allow-alloc: startup UI node pool freed in ui_free */
     if (!ui->nodes) return false;
     if (!arena_init(&ui->str_arena, UI_STR_ARENA_CAP) ||
         !arena_init(&ui->data_arena, UI_DATA_ARENA_CAP)) {
@@ -732,7 +732,7 @@ bool ui_text_input(Ui *ui, const char *id, const UiTextInputSpec *spec, const ch
             case UI_KEY_X:
                 if (primary && has_sel) {
                     size_t slen = s1 - s0;
-                    char *clip = malloc(slen + 1);
+                    char *clip = malloc(slen + 1); /* allow-alloc: OS clipboard NUL-terminated copy */
                     if (clip) {
                         memcpy(clip, buf + s0, slen);
                         clip[slen] = '\0';
