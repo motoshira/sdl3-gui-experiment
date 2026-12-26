@@ -38,35 +38,62 @@ for file in $FILES; do
     fi
 
     result=$(awk '
+    function is_ident_char(ch) {
+        return (ch ~ /[A-Za-z0-9_]/)
+    }
+    function is_target_alloc(tok) {
+        return (tok == "malloc" || tok == "calloc" || tok == "realloc" ||
+                tok == "SDL_malloc" || tok == "SDL_calloc" || tok == "SDL_realloc")
+    }
+    function flush_ident() {
+        if (ident != "") {
+            if (is_target_alloc(ident)) {
+                pending_fn = ident
+                pending_line = ident_line
+            } else {
+                pending_fn = ""
+                pending_line = 0
+            }
+            ident = ""
+            ident_line = 0
+        }
+    }
     BEGIN {
         in_block = 0
-        ann_count = 0
-        viol_count = 0
-    }
-    {
-        raw = $0
-        has_allow = (raw ~ /\/\*[[:space:]]*allow-alloc:[[:space:]]*[^[:space:]*][^\/]*\*\//)
-
-        # Strip comments and string/char literals while tracking /* ... */ across lines
-        line = raw
-        code = ""
-        i = 1
-        n = length(line)
+        block_buf = ""
+        block_start_line = 0
         in_str = 0
         in_chr = 0
+        ident = ""
+        ident_line = 0
+        pending_fn = ""
+        pending_line = 0
+        call_n = 0
+    }
+    {
+        line = $0
+        n = length(line)
+        i = 1
         while (i <= n) {
             c = substr(line, i, 1)
             c2 = (i < n) ? substr(line, i, 2) : ""
 
             if (in_block) {
                 if (c2 == "*/") {
+                    if (block_buf ~ /^[[:space:]]*allow-alloc:[[:space:]]*[^[:space:]]/) {
+                        allow_line[block_start_line] = 1
+                        allow_line[NR] = 1
+                    }
                     in_block = 0
+                    block_buf = ""
                     i += 2
                 } else {
+                    block_buf = block_buf c
                     i++
                 }
                 continue
             }
+
             if (in_str) {
                 if (c == "\\" && i < n) {
                     i += 2
@@ -78,6 +105,7 @@ for file in $FILES; do
                 }
                 continue
             }
+
             if (in_chr) {
                 if (c == "\\" && i < n) {
                     i += 2
@@ -91,54 +119,81 @@ for file in $FILES; do
             }
 
             if (c2 == "/*") {
+                # Block comments act as whitespace token separators in C.
+                flush_ident()
                 in_block = 1
+                block_buf = ""
+                block_start_line = NR
                 i += 2
                 continue
             }
+
             if (c2 == "//") {
+                flush_ident()
                 break
             }
+
             if (c == "\"") {
+                flush_ident()
+                pending_fn = ""
                 in_str = 1
                 i++
                 continue
             }
+
             if (c == "\x27") {
+                flush_ident()
+                pending_fn = ""
                 in_chr = 1
                 i++
                 continue
             }
 
-            code = code c
+            if (is_ident_char(c)) {
+                if (ident == "") ident_line = NR
+                ident = ident c
+                i++
+                continue
+            }
+
+            flush_ident()
+
+            if (c ~ /[[:space:]]/) {
+                i++
+                continue
+            }
+
+            if (c == "(" && pending_fn != "") {
+                call_n++
+                call_fn[call_n] = pending_fn
+                call_fn_line[call_n] = pending_line
+                call_paren_line[call_n] = NR
+                pending_fn = ""
+                pending_line = 0
+                i++
+                continue
+            }
+
+            pending_fn = ""
+            pending_line = 0
             i++
         }
-
-        # Check for disallowed allocator calls on word boundaries followed by "("
-        rest = code
-        matched_fn = ""
-        while (match(rest, /(SDL_)?(malloc|calloc|realloc)[[:space:]]*\(/)) {
-            start = RSTART
-            len = RLENGTH
-            prev = (start > 1) ? substr(rest, start - 1, 1) : ""
-            if (prev !~ /[A-Za-z0-9_]/) {
-                token = substr(rest, start, len)
-                sub(/[[:space:]]*\($/, "", token)
-                matched_fn = token
-                break
-            }
-            rest = substr(rest, start + len)
-        }
-
-        if (matched_fn != "") {
-            if (has_allow) {
+        # End of line separates identifiers while preserving pending_fn across lines.
+        flush_ident()
+    }
+    END {
+        ann_count = 0
+        viol_count = 0
+        for (k = 1; k <= call_n; k++) {
+            fl = call_fn_line[k]
+            pl = call_paren_line[k]
+            if (allow_line[fl] || allow_line[pl]) {
                 ann_count++
             } else {
                 viol_count++
-                printf "VIOL|%d|%s|%s\n", NR, matched_fn, raw
+                printf "VIOL|%d|%s\n", fl, call_fn[k]
             }
         }
-    }
-    END {
         printf "STAT|%d|%d\n", ann_count, viol_count
     }
     ' "$file")
@@ -151,8 +206,7 @@ for file in $FILES; do
             VIOL\|*)
                 rest="${line#VIOL|}"
                 lineno="${rest%%|*}"
-                rest="${rest#*|}"
-                fn="${rest%%|*}"
+                fn="${rest#*|}"
                 printf '%s:%s: disallowed heap allocation '\''%s(...)'\''\n' "$file" "$lineno" "$fn" >&2
                 printf '  Hint: use fixed-capacity buffers or Ui frame arenas (str_arena/data_arena), or annotate justified boundaries with /* allow-alloc: <reason> */\n' >&2
                 violations=$((violations + 1))
