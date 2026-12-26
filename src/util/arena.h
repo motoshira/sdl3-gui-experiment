@@ -17,5 +17,7 @@ void arena_reset(Arena *a);
 void arena_free(Arena *a);
 void *arena_alloc(Arena *a, size_t size, size_t align);
 size_t arena_chunk_count(const Arena *a);
+size_t arena_bytes_used(const Arena *a);
+size_t arena_bytes_allocated(const Arena *a);
 
 #endif

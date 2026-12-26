@@ -42,9 +42,9 @@ The application provides a tool-style global navigation shell switching between 
 - **Exit criteria**: Smooth interaction on 100+ table rows and responsive vector charts with accurate hit-testing.
 
 ### M4 — Workbench Integration & Evaluation Report
-- [ ] **Workbench** view integrating global navigation, summary cards, filterable table, live vector chart, IME-enabled search/note input, and shortcut help overlay.
-- [ ] Performance and quality audit (frame time, draw calls, DPI crispness, text layout fidelity).
-- [ ] Written findings document (`docs/evaluation.md`) summarizing what `SDL_Renderer` + `SDL3_ttf` handles well, where friction appears, and concrete next steps for `SDL_GPU` / custom shaders.
+- [x] **Workbench** view integrating global navigation, summary cards, filterable table, live vector chart, IME-enabled search/note input, and shortcut help overlay.
+- [x] Performance and quality audit (frame time, draw calls, DPI crispness, text layout fidelity).
+- [x] Written findings document (`docs/evaluation.md`) summarizing what `SDL_Renderer` + `SDL3_ttf` handles well, where friction appears, and concrete next steps for `SDL_GPU` / custom shaders.
 
 ## Backlog / Future TODO
 - `SDL_GPU` backend experiment (SDF rounded rectangles, soft drop shadows, backdrop blur).

@@ -67,6 +67,10 @@ static const char *const DEFAULT_TYPO_NOTES =
     "Click anywhere to move the caret, drag or Shift+Arrow to select, and press Cmd/Ctrl+C/V for clipboard.\n"
     "変換中の未確定文字列（preedit）は下線とアクティブ文節ハイライトで表示されます。";
 
+static const char *const DEFAULT_WB_NOTE =
+    "Investigating P95 spike on Tokyo edge nodes.\n"
+    "東京リージョンのレイテンシ監視メモ: 選択中サービスの推移とSLO閾値を確認中。";
+
 void action_queue_clear(ActionQueue *q) {
     q->count = 0;
     q->str_used = 0;
@@ -104,6 +108,16 @@ static void reset_typo_defaults(AppState *st) {
     st->typo_narrow_wrap = false;
 }
 
+static void reset_wb_defaults(AppState *st) {
+    st->wb_search[0] = '\0';
+    snprintf(st->wb_note, sizeof st->wb_note, "%s", DEFAULT_WB_NOTE);
+    st->wb_sort_col = TABLE_COL_LATENCY;
+    st->wb_sort_asc = false;
+    st->wb_selected_id = 1046;
+    st->wb_filter = TABLE_FILTER_ALL;
+    st->wb_time_range = 1; /* 1h */
+}
+
 void app_state_init(AppState *st, bool dark_theme) {
     memset(st, 0, sizeof *st);
     st->route = ROUTE_OVERVIEW;
@@ -124,7 +138,9 @@ void app_state_init(AppState *st, bool dark_theme) {
     st->chart_series_mask = 0x7u;
     st->chart_show_grid = true;
     st->chart_show_points = true;
-    set_log(st, "Ready — Use 1-5 to switch views, T for theme, B for sidebar");
+    reset_wb_defaults(st);
+    st->show_shortcut_help = false;
+    set_log(st, "Ready — Use 1-5 to switch views, T for theme, B for sidebar, ? for shortcuts");
 }
 
 void app_state_dispatch(AppState *st, const AppAction *act) {
@@ -216,6 +232,18 @@ void app_state_dispatch(AppState *st, const AppAction *act) {
         } else if (act->param == TEXT_FIELD_NOTES) {
             snprintf(st->typo_notes, sizeof st->typo_notes, "%s", val);
             set_log(st, "Updated multi-line IME notes field");
+        } else if (act->param == TEXT_FIELD_WB_SEARCH) {
+            snprintf(st->wb_search, sizeof st->wb_search, "%s", val);
+            if (st->wb_search[0] != '\0') {
+                char buf[128];
+                snprintf(buf, sizeof buf, "Workbench filter: \"%s\"", st->wb_search);
+                set_log(st, buf);
+            } else {
+                set_log(st, "Cleared workbench search filter");
+            }
+        } else if (act->param == TEXT_FIELD_WB_NOTE) {
+            snprintf(st->wb_note, sizeof st->wb_note, "%s", val);
+            set_log(st, "Updated workbench incident note");
         }
         break;
     }
@@ -323,6 +351,73 @@ void app_state_dispatch(AppState *st, const AppAction *act) {
     case ACT_CHART_TOGGLE_POINTS:
         st->chart_show_points = !st->chart_show_points;
         set_log(st, st->chart_show_points ? "Chart point markers enabled" : "Chart point markers hidden");
+        break;
+
+    case ACT_WB_SORT:
+        if (act->param >= 0 && act->param < TABLE_COL_COUNT) {
+            TableSortCol col = (TableSortCol)act->param;
+            if (st->wb_sort_col == col) {
+                st->wb_sort_asc = !st->wb_sort_asc;
+            } else {
+                st->wb_sort_col = col;
+                st->wb_sort_asc = (col == TABLE_COL_ID || col == TABLE_COL_NAME || col == TABLE_COL_REGION);
+            }
+            static const char *const CNAMES[TABLE_COL_COUNT] = {
+                "ID", "Service", "Region", "Status", "P95 Latency", "Throughput", "Delta"
+            };
+            char buf[128];
+            snprintf(buf, sizeof buf, "Workbench sorted by %s (%s)",
+                     CNAMES[col], st->wb_sort_asc ? "ASC" : "DESC");
+            set_log(st, buf);
+        }
+        break;
+
+    case ACT_WB_SELECT:
+        st->wb_selected_id = act->param;
+        {
+            char buf[128];
+            snprintf(buf, sizeof buf, "Workbench inspecting service #%d", act->param);
+            set_log(st, buf);
+        }
+        break;
+
+    case ACT_WB_SET_FILTER:
+        if (act->param >= 0 && act->param < TABLE_FILTER_COUNT) {
+            st->wb_filter = (TableStatusFilter)act->param;
+            static const char *const FNAMES[TABLE_FILTER_COUNT] = {
+                "All Status", "Healthy", "Degraded", "Critical"
+            };
+            char buf[128];
+            snprintf(buf, sizeof buf, "Workbench status -> %s", FNAMES[st->wb_filter]);
+            set_log(st, buf);
+        }
+        break;
+
+    case ACT_WB_SET_RANGE:
+        if (act->param >= 0 && act->param <= 2) {
+            st->wb_time_range = act->param;
+            static const char *const RNAMES[3] = {"15m", "1h", "24h"};
+            char buf[128];
+            snprintf(buf, sizeof buf, "Workbench telemetry window -> %s", RNAMES[st->wb_time_range]);
+            set_log(st, buf);
+        }
+        break;
+
+    case ACT_WB_RESET:
+        reset_wb_defaults(st);
+        set_log(st, "Reset workbench filters, selection, and notes");
+        break;
+
+    case ACT_TOGGLE_SHORTCUT_HELP:
+        st->show_shortcut_help = !st->show_shortcut_help;
+        set_log(st, st->show_shortcut_help ? "Opened keyboard shortcuts overlay" : "Closed keyboard shortcuts overlay");
+        break;
+
+    case ACT_CLOSE_SHORTCUT_HELP:
+        if (st->show_shortcut_help) {
+            st->show_shortcut_help = false;
+            set_log(st, "Closed keyboard shortcuts overlay");
+        }
         break;
 
     case ACT_NONE:

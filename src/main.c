@@ -23,9 +23,11 @@ typedef struct {
     int width;
     int height;
     float capture_scale;
+    int audit_frames;
     bool dark;
     bool compact_sidebar;
     bool compact_density;
+    bool help_overlay;
 } CliArgs;
 
 typedef struct {
@@ -77,9 +79,11 @@ static void parse_cli(int argc, char **argv, CliArgs *out) {
         .width = 1280,
         .height = 800,
         .capture_scale = 2.0f,
+        .audit_frames = 0,
         .dark = true,
         .compact_sidebar = false,
         .compact_density = false,
+        .help_overlay = false,
     };
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -113,6 +117,12 @@ static void parse_cli(int argc, char **argv, CliArgs *out) {
             out->compact_sidebar = true;
         } else if (strcmp(arg, "--compact-density") == 0) {
             out->compact_density = true;
+        } else if (strcmp(arg, "--help-overlay") == 0) {
+            out->help_overlay = true;
+        } else if (strcmp(arg, "--audit") == 0 && val) {
+            int n = atoi(val);
+            if (n >= 1 && n <= 1000) out->audit_frames = n;
+            i++;
         }
     }
 }
@@ -250,8 +260,60 @@ static bool run_capture(App *a, const CliArgs *cli) {
     return ok;
 }
 
+static bool run_audit(App *a, const CliArgs *cli) {
+    int pw = (int)lroundf((float)cli->width * cli->capture_scale);
+    int ph = (int)lroundf((float)cli->height * cli->capture_scale);
+    SDL_Texture *target = SDL_CreateTexture(a->ren, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, pw, ph);
+    if (!target) {
+        SDL_Log("audit texture failed: %s", SDL_GetError());
+        return false;
+    }
+
+    SDL_SetRenderTarget(a->ren, target);
+    /* Warm-up frames populate font and text caches */
+    for (int i = 0; i < 3; i++) {
+        render_frame(a, (float)cli->width, (float)cli->height, cli->capture_scale, 0.016f);
+        SDL_FlushRenderer(a->ren);
+    }
+
+    double sum_ms = 0.0, min_ms = 1e9, max_ms = 0.0;
+    int total_hits = 0, total_misses = 0, total_evictions = 0;
+    for (int i = 0; i < cli->audit_frames; i++) {
+        Uint64 t0 = SDL_GetTicksNS();
+        render_frame(a, (float)cli->width, (float)cli->height, cli->capture_scale, 0.016f);
+        SDL_FlushRenderer(a->ren);
+        Uint64 t1 = SDL_GetTicksNS();
+        double ms = (double)(t1 - t0) / 1e6;
+        sum_ms += ms;
+        if (ms < min_ms) min_ms = ms;
+        if (ms > max_ms) max_ms = ms;
+        total_hits += a->te.frame_cache_hits;
+        total_misses += a->te.frame_cache_misses;
+        total_evictions += a->te.frame_cache_evictions;
+    }
+
+    double avg_ms = sum_ms / (double)cli->audit_frames;
+    int total_lookups = total_hits + total_misses;
+    double hit_rate = (total_lookups > 0) ? (100.0 * (double)total_hits / (double)total_lookups) : 100.0;
+    printf("audit renderer=%s route=%-10s size=%dx%d@%.1fx frames=%d avg=%.2fms min=%.2fms max=%.2fms "
+           "draws=%d verts=%d nodes=%d text_hit=%.1f%% (slots=%d/%d fonts=%d/%d evict=%d) "
+           "str_arena=%zu/%zuB data_arena=%zu/%zuB\n",
+           SDL_GetRendererName(a->ren), app_route_slug(a->state.route),
+           cli->width, cli->height, cli->capture_scale,
+           cli->audit_frames, avg_ms, min_ms, max_ms,
+           a->stats.draw_calls, a->stats.verts, a->ui.node_count,
+           hit_rate, text_cache_used(&a->te), TEXT_OBJ_CACHE_MAX,
+           text_font_slots_used(&a->te), TEXT_FONT_CACHE_MAX, total_evictions,
+           arena_bytes_used(&a->ui.str_arena), arena_bytes_allocated(&a->ui.str_arena),
+           arena_bytes_used(&a->ui.data_arena), arena_bytes_allocated(&a->ui.data_arena));
+
+    SDL_SetRenderTarget(a->ren, NULL);
+    SDL_DestroyTexture(target);
+    return true;
+}
+
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
-    SDL_SetAppMetadata("SDL3 GUI Experiment", "0.2.0", "dev.local.sdl3-gui-experiment");
+    SDL_SetAppMetadata("SDL3 GUI Experiment", "0.4.0", "dev.local.sdl3-gui-experiment");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
@@ -279,9 +341,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
     a->state.route = cli.route;
     a->state.compact_sidebar = cli.compact_sidebar;
     a->state.compact_density = cli.compact_density;
+    a->state.show_shortcut_help = cli.help_overlay;
 
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (cli.capture_path) flags |= SDL_WINDOW_HIDDEN;
+    if (cli.capture_path || cli.audit_frames > 0) flags |= SDL_WINDOW_HIDDEN;
 
     if (!SDL_CreateWindowAndRenderer("SDL3 GUI Experiment", cli.width, cli.height, flags, &a->win, &a->ren)) {
         SDL_Log("SDL_CreateWindowAndRenderer failed: %s", SDL_GetError());
@@ -295,7 +358,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
         return SDL_APP_FAILURE;
     }
 
-    float init_scale = cli.capture_path ? cli.capture_scale : SDL_GetWindowDisplayScale(a->win);
+    float init_scale = (cli.capture_path || cli.audit_frames > 0) ? cli.capture_scale : SDL_GetWindowDisplayScale(a->win);
     if (init_scale <= 0.0f) init_scale = 1.0f;
     if (!text_init(&a->te, a->ren, &fcfg, init_scale, err, sizeof err)) {
         SDL_Log("%s", err);
@@ -311,6 +374,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
     a->cursor_pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
     a->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
 
+    if (cli.audit_frames > 0) {
+        return run_audit(a, &cli) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+    }
     if (cli.capture_path) {
         return run_capture(a, &cli) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
@@ -369,6 +435,11 @@ static bool handle_shortcut(App *a, SDL_Keycode k, SDL_Keymod mod, bool allow_un
             return true;
         }
     }
+    if (k == SDLK_F1 ||
+        (allow_unmodified && (k == SDLK_QUESTION || (k == SDLK_SLASH && (mod & SDL_KMOD_SHIFT) != 0)))) {
+        action_queue_push(&a->pending_actions, ACT_TOGGLE_SHORTCUT_HELP, 0);
+        return true;
+    }
     return false;
 }
 
@@ -383,8 +454,17 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e) {
         SDL_Keymod mod = e->key.mod;
         bool has_focus = ui_has_focus(&a->ui);
 
+        if (k == SDLK_ESCAPE && a->state.show_shortcut_help) {
+            if (!e->key.repeat) {
+                action_queue_push(&a->pending_actions, ACT_CLOSE_SHORTCUT_HELP, 0);
+            }
+            break;
+        }
+
         if (!has_focus) {
-            if (k == SDLK_ESCAPE) return SDL_APP_SUCCESS;
+            if (k == SDLK_ESCAPE) {
+                return SDL_APP_SUCCESS;
+            }
             if (!e->key.repeat) {
                 handle_shortcut(a, k, mod, true);
             }
