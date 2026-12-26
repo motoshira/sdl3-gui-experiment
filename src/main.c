@@ -273,6 +273,7 @@ static bool run_audit(App *a, const CliArgs *cli) {
     /* Warm-up frames populate font and text caches */
     for (int i = 0; i < 3; i++) {
         render_frame(a, (float)cli->width, (float)cli->height, cli->capture_scale, 0.016f);
+        SDL_FlushRenderer(a->ren);
     }
 
     double sum_ms = 0.0, min_ms = 1e9, max_ms = 0.0;
@@ -280,6 +281,7 @@ static bool run_audit(App *a, const CliArgs *cli) {
     for (int i = 0; i < cli->audit_frames; i++) {
         Uint64 t0 = SDL_GetTicksNS();
         render_frame(a, (float)cli->width, (float)cli->height, cli->capture_scale, 0.016f);
+        SDL_FlushRenderer(a->ren);
         Uint64 t1 = SDL_GetTicksNS();
         double ms = (double)(t1 - t0) / 1e6;
         sum_ms += ms;
@@ -293,10 +295,11 @@ static bool run_audit(App *a, const CliArgs *cli) {
     double avg_ms = sum_ms / (double)cli->audit_frames;
     int total_lookups = total_hits + total_misses;
     double hit_rate = (total_lookups > 0) ? (100.0 * (double)total_hits / (double)total_lookups) : 100.0;
-    printf("audit route=%-10s size=%dx%d@%.1fx frames=%d avg=%.2fms min=%.2fms max=%.2fms "
+    printf("audit renderer=%s route=%-10s size=%dx%d@%.1fx frames=%d avg=%.2fms min=%.2fms max=%.2fms "
            "draws=%d verts=%d nodes=%d text_hit=%.1f%% (slots=%d/%d fonts=%d/%d evict=%d) "
            "str_arena=%zu/%zuB data_arena=%zu/%zuB\n",
-           app_route_slug(a->state.route), cli->width, cli->height, cli->capture_scale,
+           SDL_GetRendererName(a->ren), app_route_slug(a->state.route),
+           cli->width, cli->height, cli->capture_scale,
            cli->audit_frames, avg_ms, min_ms, max_ms,
            a->stats.draw_calls, a->stats.verts, a->ui.node_count,
            hit_rate, text_cache_used(&a->te), TEXT_OBJ_CACHE_MAX,
@@ -451,12 +454,15 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e) {
         SDL_Keymod mod = e->key.mod;
         bool has_focus = ui_has_focus(&a->ui);
 
+        if (k == SDLK_ESCAPE && a->state.show_shortcut_help) {
+            if (!e->key.repeat) {
+                action_queue_push(&a->pending_actions, ACT_CLOSE_SHORTCUT_HELP, 0);
+            }
+            break;
+        }
+
         if (!has_focus) {
             if (k == SDLK_ESCAPE) {
-                if (a->state.show_shortcut_help) {
-                    action_queue_push(&a->pending_actions, ACT_CLOSE_SHORTCUT_HELP, 0);
-                    break;
-                }
                 return SDL_APP_SUCCESS;
             }
             if (!e->key.repeat) {

@@ -4,6 +4,10 @@
 
 typedef struct {
     ActionQueue *actions;
+    float mouse_x;
+    float mouse_y;
+    bool mouse_inside;
+    bool mouse_released;
 } ShortcutHelpOverlayData;
 
 static void draw_shortcut_help_overlay(Ui *ui, void *user) {
@@ -38,9 +42,9 @@ static void draw_shortcut_help_overlay(Ui *ui, void *user) {
 
     /* Close pill button in top-right */
     SDL_FRect close_r = {card.x + card.w - 78.0f, py, 56.0f, 26.0f};
-    float mx = ui->in.mouse_x;
-    float my = ui->in.mouse_y;
-    bool close_hov = ui->in.mouse_inside &&
+    float mx = d->mouse_x;
+    float my = d->mouse_y;
+    bool close_hov = d->mouse_inside &&
                      mx >= close_r.x && mx <= close_r.x + close_r.w &&
                      my >= close_r.y && my <= close_r.y + close_r.h;
     if (close_hov) ui->want_pointer_cursor = true;
@@ -92,7 +96,7 @@ static void draw_shortcut_help_overlay(Ui *ui, void *user) {
         ry += row_h;
     }
 
-    if (ui->in.mouse_released && d->actions) {
+    if (d->mouse_released && d->actions) {
         bool inside_card = mx >= card.x && mx <= card.x + card.w &&
                            my >= card.y && my <= card.y + card.h;
         if (close_hov || !inside_card) {
@@ -246,6 +250,27 @@ static void render_statusbar(Ui *ui, const AppState *st, const AppFrameStats *st
 }
 
 void app_view_render(Ui *ui, const AppState *st, const AppFrameStats *stats, ActionQueue *actions) {
+    ShortcutHelpOverlayData help_ov = {
+        .actions = actions,
+        .mouse_x = ui->in.mouse_x,
+        .mouse_y = ui->in.mouse_y,
+        .mouse_inside = ui->in.mouse_inside,
+        .mouse_released = ui->in.mouse_released
+    };
+    if (st->show_shortcut_help) {
+        /* Block underlying widgets, scroll containers, and focused text fields while modal is open. */
+        ui->in.mouse_inside = false;
+        ui->in.mouse_down = false;
+        ui->in.mouse_pressed = false;
+        ui->in.mouse_released = false;
+        ui->in.mouse_clicks = 0;
+        ui->in.wheel_y = 0.0f;
+        ui->in.key_count = 0;
+        ui->in.text_input[0] = '\0';
+        ui->in.ime_editing = false;
+        ui->in.ime_text[0] = '\0';
+    }
+
     ui_row_begin(ui, ui_grow(1.0f), ui_grow(1.0f), 0.0f, UI_ALIGN_STRETCH);
     {
         render_sidebar(ui, st, actions);
@@ -279,7 +304,6 @@ void app_view_render(Ui *ui, const AppState *st, const AppFrameStats *stats, Act
     ui_box_end(ui);
 
     if (st->show_shortcut_help) {
-        ShortcutHelpOverlayData ov = {.actions = actions};
-        ui_overlay_push(ui, draw_shortcut_help_overlay, &ov, sizeof ov);
+        ui_overlay_push(ui, draw_shortcut_help_overlay, &help_ov, sizeof help_ov);
     }
 }

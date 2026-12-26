@@ -200,13 +200,30 @@ static const TableSortCol WB_COL_MAP[WB_COL_COUNT] = {
 
 static WbColLayout compute_wb_cols(float tx, float tw) {
     WbColLayout c = {0};
-    float usable = SDL_max(380.0f, tw - 10.0f);
+    float usable = SDL_max(160.0f, tw - 10.0f);
     float w_id = 62.0f;
     float w_st = 96.0f;
     float w_lat = 82.0f;
     float w_tp = 78.0f;
-    float w_name = SDL_max(120.0f, usable - (w_id + w_st + w_lat + w_tp));
-    float widths[WB_COL_COUNT] = {w_id, w_name, w_st, w_lat, w_tp};
+    float fixed = w_id + w_st + w_lat + w_tp;
+    float min_name = 120.0f;
+    float widths[WB_COL_COUNT];
+
+    if (usable >= fixed + min_name) {
+        widths[0] = w_id;
+        widths[1] = usable - fixed;
+        widths[2] = w_st;
+        widths[3] = w_lat;
+        widths[4] = w_tp;
+    } else {
+        float scale = usable / (fixed + min_name);
+        widths[0] = w_id * scale;
+        widths[2] = w_st * scale;
+        widths[3] = w_lat * scale;
+        widths[4] = w_tp * scale;
+        widths[1] = SDL_max(40.0f, usable - (widths[0] + widths[2] + widths[3] + widths[4]));
+    }
+
     float cx = tx;
     for (int i = 0; i < WB_COL_COUNT; i++) {
         c.x[i] = cx;
@@ -603,17 +620,16 @@ void view_workbench_render(Ui *ui, const AppState *st, ActionQueue *actions) {
         qsort(td.indices, (size_t)td.row_count, sizeof(int), cmp_wb_records);
     }
 
-    /* Resolve currently selected record (fall back to first matching or first global) */
-    const WbRecord *sel = &g_wb_records[0];
-    bool sel_found = false;
-    for (int i = 0; i < WB_ROW_COUNT; i++) {
-        if (g_wb_records[i].id == st->wb_selected_id) {
-            sel = &g_wb_records[i];
-            sel_found = true;
+    /* Resolve currently selected record within filtered matches only */
+    const WbRecord *sel = NULL;
+    for (int i = 0; i < td.row_count; i++) {
+        const WbRecord *r = &g_wb_records[td.indices[i]];
+        if (r->id == st->wb_selected_id) {
+            sel = r;
             break;
         }
     }
-    if (!sel_found && td.row_count > 0) {
+    if (!sel && td.row_count > 0) {
         sel = &g_wb_records[td.indices[0]];
     }
 
@@ -684,20 +700,29 @@ void view_workbench_render(Ui *ui, const AppState *st, ActionQueue *actions) {
     }
     ui_box_end(ui);
 
-    /* Row 3: Split Workspace (Left: Filterable Table, Right: Live Chart + Inspector & Note) */
-    ui_row_begin(ui, ui_grow(1.0f), ui_fit(), th->gap_lg, UI_ALIGN_START);
+    /* Row 3: Split Workspace (stacks vertically below breakpoint to prevent table clipping) */
+    float nav_w = st->compact_sidebar ? 68.0f : 232.0f;
+    float content_w = ui->in.viewport_w - nav_w - th->gap_lg * 2.0f;
+    bool stacked = content_w < 860.0f;
+
+    if (stacked) {
+        ui_col_begin(ui, ui_grow(1.0f), ui_fit(), th->gap_lg, UI_ALIGN_STRETCH);
+    } else {
+        ui_row_begin(ui, ui_grow(1.0f), ui_fit(), th->gap_lg, UI_ALIGN_START);
+    }
     {
         /* Left Pane: Filterable & Sortable Table */
-        ui_col_begin(ui, ui_grow(1.25f), ui_fit(), th->gap_sm, UI_ALIGN_STRETCH);
+        ui_col_begin(ui, stacked ? ui_grow(1.0f) : ui_grow(1.25f), ui_fit(), th->gap_sm, UI_ALIGN_STRETCH);
         {
-            float table_h = th->compact ? 450.0f : 492.0f;
+            float table_h = stacked ? (th->compact ? 320.0f : 360.0f)
+                                    : (th->compact ? 450.0f : 492.0f);
             float header_h = th->compact ? 30.0f : 34.0f;
             float row_h = th->compact ? 30.0f : 35.0f;
             float content_h = (float)td.row_count * row_h;
 
             td.sort_col = st->wb_sort_col;
             td.sort_asc = st->wb_sort_asc;
-            td.selected_id = sel->id;
+            td.selected_id = sel ? sel->id : -1;
             td.hovered_header = -1;
             td.hovered_row = -1;
             td.header_h = header_h;
@@ -766,53 +791,59 @@ void view_workbench_render(Ui *ui, const AppState *st, ActionQueue *actions) {
             /* Live Reactive Chart Card */
             ui_card_begin(ui, ui_grow(1.0f), ui_fit());
             {
-                ui_row_begin(ui, ui_grow(1.0f), ui_fit(), 8.0f, UI_ALIGN_CENTER);
-                {
-                    char ctitle[48];
-                    snprintf(ctitle, sizeof ctitle, "Live Latency  #%d", sel->id);
-                    ui_label(ui, FONT_UI_BOLD, 14.0f, th->text, false, ctitle);
-                    ui_spacer(ui, ui_grow(1.0f), ui_px(1.0f));
-                    ui_badge(ui, "P95", th->accent_soft, th->accent, true, th->accent);
-                    ui_badge(ui, "P50", th->success_soft, th->success, true, th->success);
-                }
-                ui_box_end(ui);
-
-                ui_label(ui, FONT_UI, 12.0f, th->text_secondary, false, sel->name);
-
-                WbChartData cd;
-                build_wb_series(sel, st->wb_time_range, &cd);
-
-                UiWidgetState *ch_st = ui_get_state(ui, "wb_live_chart");
-                if (ch_st && ch_st->initialized && ui_state_hovered(ui, ch_st)) {
-                    SDL_FRect r = ch_st->rect;
-                    float px = r.x + 46.0f;
-                    float pw = SDL_max(40.0f, r.w - 60.0f);
-                    float mx = ui->in.mouse_x;
-                    float my = ui->in.mouse_y;
-                    if (mx >= px && mx <= px + pw && my >= r.y + 8.0f && my <= r.y + r.h - 20.0f) {
-                        float t = (mx - px) / pw;
-                        int idx = (int)lroundf(t * (float)(WB_CHART_POINTS - 1));
-                        idx = SDL_clamp(idx, 0, WB_CHART_POINTS - 1);
-                        cd.hovered_idx = idx;
-                        cd.hover_x = mx;
-                        cd.hover_y = my;
-
-                        WbChartTipData tip = {
-                            .anchor_x = mx,
-                            .anchor_y = my,
-                            .service_id = sel->id,
-                            .idx = idx,
-                            .time_range = st->wb_time_range,
-                            .p95 = cd.p95[idx],
-                            .p50 = cd.p50[idx],
-                            .slo = cd.slo_ms
-                        };
-                        ui_overlay_push(ui, draw_wb_chart_tooltip, &tip, sizeof tip);
+                if (sel) {
+                    ui_row_begin(ui, ui_grow(1.0f), ui_fit(), 8.0f, UI_ALIGN_CENTER);
+                    {
+                        char ctitle[48];
+                        snprintf(ctitle, sizeof ctitle, "Live Latency  #%d", sel->id);
+                        ui_label(ui, FONT_UI_BOLD, 14.0f, th->text, false, ctitle);
+                        ui_spacer(ui, ui_grow(1.0f), ui_px(1.0f));
+                        ui_badge(ui, "P95", th->accent_soft, th->accent, true, th->accent);
+                        ui_badge(ui, "P50", th->success_soft, th->success, true, th->success);
                     }
-                }
+                    ui_box_end(ui);
 
-                ui_custom(ui, "wb_live_chart", ui_grow(1.0f), ui_px(th->compact ? 185.0f : 206.0f),
-                          draw_wb_chart, &cd, sizeof cd);
+                    ui_label(ui, FONT_UI, 12.0f, th->text_secondary, false, sel->name);
+
+                    WbChartData cd;
+                    build_wb_series(sel, st->wb_time_range, &cd);
+
+                    UiWidgetState *ch_st = ui_get_state(ui, "wb_live_chart");
+                    if (ch_st && ch_st->initialized && ui_state_hovered(ui, ch_st)) {
+                        SDL_FRect r = ch_st->rect;
+                        float px = r.x + 46.0f;
+                        float pw = SDL_max(40.0f, r.w - 60.0f);
+                        float mx = ui->in.mouse_x;
+                        float my = ui->in.mouse_y;
+                        if (mx >= px && mx <= px + pw && my >= r.y + 8.0f && my <= r.y + r.h - 20.0f) {
+                            float t = (mx - px) / pw;
+                            int idx = (int)lroundf(t * (float)(WB_CHART_POINTS - 1));
+                            idx = SDL_clamp(idx, 0, WB_CHART_POINTS - 1);
+                            cd.hovered_idx = idx;
+                            cd.hover_x = mx;
+                            cd.hover_y = my;
+
+                            WbChartTipData tip = {
+                                .anchor_x = mx,
+                                .anchor_y = my,
+                                .service_id = sel->id,
+                                .idx = idx,
+                                .time_range = st->wb_time_range,
+                                .p95 = cd.p95[idx],
+                                .p50 = cd.p50[idx],
+                                .slo = cd.slo_ms
+                            };
+                            ui_overlay_push(ui, draw_wb_chart_tooltip, &tip, sizeof tip);
+                        }
+                    }
+
+                    ui_custom(ui, "wb_live_chart", ui_grow(1.0f), ui_px(th->compact ? 185.0f : 206.0f),
+                              draw_wb_chart, &cd, sizeof cd);
+                } else {
+                    ui_label(ui, FONT_UI_BOLD, 14.0f, th->text, false, "Live Latency");
+                    ui_label(ui, FONT_UI, 12.5f, th->text_muted, true,
+                             "No matching service selected. Adjust the search query or status filter to inspect telemetry.");
+                }
             }
             ui_box_end(ui);
 
@@ -823,19 +854,28 @@ void view_workbench_render(Ui *ui, const AppState *st, ActionQueue *actions) {
                 {
                     ui_label(ui, FONT_UI_BOLD, 13.5f, th->text, false, "Inspector & Operator Note");
                     ui_spacer(ui, ui_grow(1.0f), ui_px(1.0f));
-                    Color s_bg = (sel->status == WB_HEALTHY) ? th->success_soft
-                               : (sel->status == WB_DEGRADED ? th->warning_soft : th->danger_soft);
-                    Color s_fg = (sel->status == WB_HEALTHY) ? th->success
-                               : (sel->status == WB_DEGRADED ? th->warning : th->danger);
-                    ui_badge(ui, wb_status_label(sel->status), s_bg, s_fg, true, s_fg);
+                    if (sel) {
+                        Color s_bg = (sel->status == WB_HEALTHY) ? th->success_soft
+                                   : (sel->status == WB_DEGRADED ? th->warning_soft : th->danger_soft);
+                        Color s_fg = (sel->status == WB_HEALTHY) ? th->success
+                                   : (sel->status == WB_DEGRADED ? th->warning : th->danger);
+                        ui_badge(ui, wb_status_label(sel->status), s_bg, s_fg, true, s_fg);
+                    } else {
+                        ui_badge(ui, "No Match", th->surface_alt, th->text_muted, false, th->text_muted);
+                    }
                 }
                 ui_box_end(ui);
 
-                char meta[128], tp_buf[24];
-                format_commas(sel->throughput, tp_buf, sizeof tp_buf);
-                snprintf(meta, sizeof meta, "%s  |  P95 %.1f ms  |  %s req/s (%+.1f%%)",
-                         sel->region, sel->p95_ms, tp_buf, sel->delta_pct);
-                ui_label(ui, FONT_MONO, 11.0f, th->text_muted, true, meta);
+                if (sel) {
+                    char meta[128], tp_buf[24];
+                    format_commas(sel->throughput, tp_buf, sizeof tp_buf);
+                    snprintf(meta, sizeof meta, "%s  |  P95 %.1f ms  |  %s req/s (%+.1f%%)",
+                             sel->region, sel->p95_ms, tp_buf, sel->delta_pct);
+                    ui_label(ui, FONT_MONO, 11.0f, th->text_muted, true, meta);
+                } else {
+                    ui_label(ui, FONT_MONO, 11.0f, th->text_muted, true,
+                             "No service telemetry available for the active filter.");
+                }
 
                 UiTextInputSpec note_spec = {
                     .font_role = FONT_UI,

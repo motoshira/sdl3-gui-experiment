@@ -6,21 +6,21 @@ This report summarizes the engineering, visual, and performance findings from im
 
 ## 1. Benchmark & Resource Audit
 
-All measurements were collected via the built-in headless benchmark (`./build/sdl3-gui --audit 60`) on macOS (Metal `SDL_Renderer` backend, `SDL3_ttf` 3.2.2, `-O2 -g`). Each run executes 3 warm-up frames to populate font and text caches, followed by 60 steady-state offscreen frames.
+All measurements were collected via the built-in headless benchmark (`./build/sdl3-gui --audit 60`) on macOS (`renderer=metal`, `SDL3_ttf` 3.2.2, `-O2 -g`). Each run executes 3 warm-up frames to populate font and text caches, followed by 60 steady-state offscreen frames. Each warm-up and measured frame calls `SDL_FlushRenderer()` before stopping the frame timer so SDL's command queue is flushed per frame; the reported timings measure **CPU submission time** (layout, vertex generation, and Metal command encoding), not GPU completion time.
 
-| Route | Viewport & Scale | Avg Frame (ms) | Min / Max (ms) | Draw Calls | Vertices | UI Nodes | Text Cache Hit | Cache / Font Slots | `str_arena` / `data_arena` |
+| Route | Viewport & Scale | Avg CPU Submit (ms) | Min / Max (ms) | Draw Calls | Vertices | UI Nodes | Text Cache Hit | Cache / Font Slots | `str_arena` / `data_arena` |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `overview` | `1280x860 @2.0x` | 0.27 | 0.25 / 0.50 | 69 | 66,258 | 166 | 100.0% | 121/256 · 18/48 | 1,788 B / 0 B |
-| `typography` | `1280x860 @2.0x` | 0.16 | 0.15 / 0.18 | 46 | 26,376 | 152 | 100.0% | 97/256 · 21/48 | 2,936 B / 0 B |
-| `table` | `1280x860 @2.0x` | 0.14 | 0.13 / 0.29 | 57 | 23,040 | 56 | 100.0% | 127/256 · 17/48 | 562 B / 536 B |
-| `charts` | `1280x860 @2.0x` | 0.23 | 0.18 / 0.97 | 47 | 51,711 | 85 | 100.0% | 74/256 · 16/48 | 702 B / 168 B |
-| `workbench` | `1280x860 @2.0x` | 0.25 | 0.23 / 0.29 | 77 | 56,214 | 87 | 100.0% | 135/256 · 20/48 | 932 B / 468 B |
-| `workbench` | `1600x1000 @2.0x` | 0.25 | 0.23 / 0.33 | 76 | 56,142 | 87 | 100.0% | 135/256 · 20/48 | 933 B / 468 B |
-| `workbench` | `1280x860 @1.0x` | 0.19 | 0.18 / 0.22 | 77 | 39,078 | 87 | 100.0% | 135/256 · 14/48 | 932 B / 468 B |
+| `overview` | `1280x860 @2.0x` | 0.78 | 0.51 / 2.81 | 69 | 66,258 | 166 | 100.0% | 121/256 · 18/48 | 1,788 B / 0 B |
+| `typography` | `1280x860 @2.0x` | 0.38 | 0.34 / 0.48 | 46 | 26,376 | 152 | 100.0% | 97/256 · 21/48 | 2,936 B / 0 B |
+| `table` | `1280x860 @2.0x` | 0.46 | 0.33 / 0.81 | 57 | 23,040 | 56 | 100.0% | 127/256 · 17/48 | 562 B / 536 B |
+| `charts` | `1280x860 @2.0x` | 0.50 | 0.38 / 0.63 | 47 | 51,711 | 85 | 100.0% | 74/256 · 16/48 | 702 B / 168 B |
+| `workbench` | `1280x860 @2.0x` | 0.64 | 0.54 / 0.79 | 77 | 56,214 | 87 | 100.0% | 135/256 · 20/48 | 932 B / 468 B |
+| `workbench` | `1600x1000 @2.0x` | 0.63 | 0.56 / 0.80 | 76 | 56,142 | 87 | 100.0% | 135/256 · 20/48 | 933 B / 468 B |
+| `workbench` | `1280x860 @1.0x` | 0.48 | 0.45 / 0.71 | 77 | 39,078 | 87 | 100.0% | 135/256 · 14/48 | 932 B / 468 B |
 
 ### Key Quantitative Observations
 
-1. **Sub-millisecond CPU frame times**: Steady-state CPU submission takes **0.14–0.27 ms** across all five views—well under 2% of a 16.67 ms (60 Hz) frame budget and under 3.5% of an 8.33 ms (120 Hz) budget.
+1. **Sub-millisecond CPU submission times**: Steady-state CPU submission (including `SDL_FlushRenderer()`) takes **0.38–0.78 ms** across all five views—under 5% of a 16.67 ms (60 Hz) frame budget and under 10% of an 8.33 ms (120 Hz) budget.
 2. **Zero per-frame heap allocations**: Per-frame `str_arena` and `data_arena` peak at **2,936 B** and **536 B**, staying well inside their initial chunks (32 KB / 16 KB) with zero dynamic allocations during frame rendering.
 3. **100% steady-state text cache hit rate**: Every static label, numeric readout, and table cell resolves from the 256-slot `TTF_Text` LRU cache with zero evictions in steady state.
 4. **Vertex count is dominated by tessellated shadows and rounded corners**: `overview` (66k verts) and `workbench` (56k verts) spend most of their vertex budget on multi-layer shadow approximations (`cv_shadow_rrect`) and DPI-scaled rounded-rectangle tessellation (notice `workbench` drops from 56,214 verts at `2.0x` to 39,078 verts at `1.0x`).
