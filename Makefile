@@ -28,6 +28,8 @@ capture: $(BIN)
 	./$(BIN) --capture captures/m3_table_light.bmp --light --route table --size 1280x860
 	./$(BIN) --capture captures/m3_charts_dark.bmp --dark --route charts --size 1280x860
 	./$(BIN) --capture captures/m3_charts_light.bmp --light --route charts --size 1280x860
+	./$(BIN) --capture captures/m4_workbench_dark.bmp --dark --route workbench --size 1280x860
+	./$(BIN) --capture captures/m4_workbench_light.bmp --light --route workbench --size 1280x860
 
 TEST_CFLAGS := -O1 -g -std=c11 -Wall -Wextra -Wpedantic -fsanitize=address,undefined -Isrc
 TEST_BINS := build/tests/test_arena

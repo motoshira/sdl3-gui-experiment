@@ -2,33 +2,103 @@
 
 #include <stdio.h>
 
-static void render_placeholder_view(Ui *ui, AppRoute route, ActionQueue *actions) {
+typedef struct {
+    ActionQueue *actions;
+} ShortcutHelpOverlayData;
+
+static void draw_shortcut_help_overlay(Ui *ui, void *user) {
+    const ShortcutHelpOverlayData *d = user;
     const UiTheme *th = &ui->theme;
-    static const char *const MILESTONES[ROUTE_COUNT] = {"M1", "M2", "M3", "M3", "M4"};
-    static const char *const DESCRIPTIONS[ROUTE_COUNT] = {
-        "",
-        "Planned for M2: Latin + Japanese fallback typography hierarchy, UTF-8 wrapping, text input with caret/selection, clipboard, and Japanese IME composition.",
-        "Planned for M3: Sticky header data table, right-aligned numeric columns, click-to-sort, row selection, and smooth wheel scrolling with mixed Latin/Japanese records.",
-        "Planned for M3: Vector-style line, bar, and area charts on Canvas with grid ticks, legends, interactive hover crosshair, and floating tooltips.",
-        "Planned for M4: Integrated tool workbench combining global navigation, summary cards, filterable data table, live vector chart, and IME-enabled search."
+    Canvas *cv = ui->cv;
+    TextEngine *te = ui->te;
+
+    float vw = ui->in.viewport_w;
+    float vh = ui->in.viewport_h;
+
+    /* Scrim backdrop */
+    cv_rect(cv, 0.0f, 0.0f, vw, vh, color_rgba(0.0f, 0.0f, 0.0f, th->dark ? 0.56f : 0.34f));
+
+    float cw = SDL_min(480.0f, vw - 48.0f);
+    float ch = 344.0f;
+    float cx = (vw - cw) * 0.5f;
+    float cy = (vh - ch) * 0.5f;
+    SDL_FRect card = {cx, cy, cw, ch};
+
+    if (ui->shadows_enabled) {
+        cv_shadow_rrect(cv, card.x, card.y, card.w, card.h, th->radius_md + 2.0f, 16.0f, th->shadow);
+    }
+    cv_rrect(cv, card.x, card.y, card.w, card.h, th->radius_md + 2.0f, th->surface);
+    cv_rrect_stroke(cv, card.x, card.y, card.w, card.h, th->radius_md + 2.0f, 1.0f, th->border_strong);
+
+    float px = card.x + 22.0f;
+    float py = card.y + 18.0f;
+    text_draw(te, cv, FONT_UI_BOLD, 16.0f, px, py, 0.0f, th->text, "Keyboard Shortcuts");
+    text_draw(te, cv, FONT_UI, 12.0f, px, py + 22.0f, 0.0f, th->text_muted,
+              "Global navigation, theme controls, and text editing keys");
+
+    /* Close pill button in top-right */
+    SDL_FRect close_r = {card.x + card.w - 78.0f, py, 56.0f, 26.0f};
+    float mx = ui->in.mouse_x;
+    float my = ui->in.mouse_y;
+    bool close_hov = ui->in.mouse_inside &&
+                     mx >= close_r.x && mx <= close_r.x + close_r.w &&
+                     my >= close_r.y && my <= close_r.y + close_r.h;
+    if (close_hov) ui->want_pointer_cursor = true;
+    cv_rrect(cv, close_r.x, close_r.y, close_r.w, close_r.h, th->radius_sm,
+             close_hov ? th->surface_hover : th->surface_alt);
+    cv_rrect_stroke(cv, close_r.x, close_r.y, close_r.w, close_r.h, th->radius_sm, 1.0f, th->border);
+    float clw = 0.0f, clh = 0.0f;
+    text_measure(te, FONT_MONO, 11.0f, "Close", 0.0f, &clw, &clh);
+    text_draw(te, cv, FONT_MONO, 11.0f,
+              close_r.x + (close_r.w - clw) * 0.5f, close_r.y + (close_r.h - clh) * 0.5f,
+              0.0f, th->text, "Close");
+
+    cv_rect(cv, card.x + 1.0f, py + 48.0f, card.w - 2.0f, 1.0f, th->border);
+
+    static const struct {
+        const char *key;
+        const char *desc;
+    } ITEMS[] = {
+        {"1 - 5", "Switch workspace view (when not typing)"},
+        {"Cmd/Ctrl + 1..5", "Switch workspace view from any input"},
+        {"T / Cmd+T", "Toggle Dark / Light theme"},
+        {"B / Cmd+B", "Expand or collapse navigation sidebar"},
+        {"? / F1", "Toggle this keyboard shortcuts overlay"},
+        {"Esc", "Dismiss overlay, unfocus text input, or quit"},
+        {"Cmd/Ctrl + A/C/V/X", "Select all, copy, paste, cut in text inputs"}
     };
 
-    ui_card_begin(ui, ui_grow(1.0f), ui_fit());
-    {
-        ui_row_begin(ui, ui_grow(1.0f), ui_fit(), 10.0f, UI_ALIGN_CENTER);
-        ui_label(ui, FONT_UI_BOLD, 18.0f, th->text, false, app_route_title(route));
-        ui_badge(ui, MILESTONES[route], th->accent_soft, th->accent, true, th->accent);
-        ui_box_end(ui);
-
-        ui_label(ui, FONT_UI, 13.5f, th->text_secondary, true, DESCRIPTIONS[route]);
-
-        ui_row_begin(ui, ui_grow(1.0f), ui_fit(), 10.0f, UI_ALIGN_CENTER);
-        if (ui_button(ui, "back_overview", "Back to Overview", UI_BTN_PRIMARY, false, "1", ui_fit())) {
-            action_queue_push(actions, ACT_SET_ROUTE, ROUTE_OVERVIEW);
+    float ry = py + 62.0f;
+    float row_h = 34.0f;
+    int n_items = (int)(sizeof(ITEMS) / sizeof(ITEMS[0]));
+    for (int i = 0; i < n_items; i++) {
+        if ((i & 1) == 1) {
+            cv_rrect(cv, px - 6.0f, ry - 2.0f, card.w - 32.0f, row_h - 4.0f, th->radius_sm,
+                     color_alpha(th->surface_alt, th->dark ? 0.35f : 0.55f));
         }
-        ui_box_end(ui);
+        float lh = text_line_height(te, FONT_UI, 12.5f);
+        text_draw(te, cv, FONT_UI, 12.5f, px, ry + (row_h - 4.0f - lh) * 0.5f, 0.0f, th->text_secondary, ITEMS[i].desc);
+
+        float kw = 0.0f, kh = 0.0f;
+        text_measure(te, FONT_MONO, 11.0f, ITEMS[i].key, 0.0f, &kw, &kh);
+        float bw = kw + 16.0f;
+        float bh = 22.0f;
+        float bx = card.x + card.w - 22.0f - bw;
+        float by = ry + (row_h - 4.0f - bh) * 0.5f;
+        cv_rrect(cv, bx, by, bw, bh, 5.0f, th->surface_alt);
+        cv_rrect_stroke(cv, bx, by, bw, bh, 5.0f, 1.0f, th->border);
+        text_draw(te, cv, FONT_MONO, 11.0f, bx + 8.0f, by + (bh - kh) * 0.5f, 0.0f, th->text, ITEMS[i].key);
+
+        ry += row_h;
     }
-    ui_box_end(ui);
+
+    if (ui->in.mouse_released && d->actions) {
+        bool inside_card = mx >= card.x && mx <= card.x + card.w &&
+                           my >= card.y && my <= card.y + card.h;
+        if (close_hov || !inside_card) {
+            action_queue_push(d->actions, ACT_CLOSE_SHORTCUT_HELP, 0);
+        }
+    }
 }
 
 static void render_sidebar(Ui *ui, const AppState *st, ActionQueue *actions) {
@@ -68,7 +138,7 @@ static void render_sidebar(Ui *ui, const AppState *st, ActionQueue *actions) {
         if (!compact) {
             ui_col_begin(ui, ui_grow(1.0f), ui_fit(), 1.0f, UI_ALIGN_START);
             ui_label(ui, FONT_UI_BOLD, 14.5f, th->text, false, "SDL3 GUI Lab");
-            ui_label(ui, FONT_MONO, 10.5f, th->text_muted, false, "M3 Table & Charts");
+            ui_label(ui, FONT_MONO, 10.5f, th->text_muted, false, "M4 Workbench");
             ui_box_end(ui);
         } else {
             ui_spacer(ui, ui_grow(1.0f), ui_px(1.0f));
@@ -141,6 +211,10 @@ static void render_header(Ui *ui, const AppState *st, ActionQueue *actions) {
                   UI_BTN_SECONDARY, false, "T", ui_fit())) {
         action_queue_push(actions, ACT_TOGGLE_THEME, 0);
     }
+    if (ui_button(ui, "hdr_help", "?",
+                  UI_BTN_GHOST, st->show_shortcut_help, NULL, ui_fit())) {
+        action_queue_push(actions, ACT_TOGGLE_SHORTCUT_HELP, 0);
+    }
 
     ui_pop_id(ui);
     ui_box_end(ui);
@@ -193,7 +267,7 @@ void app_view_render(Ui *ui, const AppState *st, const AppFrameStats *stats, Act
                 } else if (st->route == ROUTE_CHARTS) {
                     view_charts_render(ui, st, actions);
                 } else {
-                    render_placeholder_view(ui, st->route, actions);
+                    view_workbench_render(ui, st, actions);
                 }
             }
             ui_box_end(ui);
@@ -203,4 +277,9 @@ void app_view_render(Ui *ui, const AppState *st, const AppFrameStats *stats, Act
         ui_box_end(ui);
     }
     ui_box_end(ui);
+
+    if (st->show_shortcut_help) {
+        ShortcutHelpOverlayData ov = {.actions = actions};
+        ui_overlay_push(ui, draw_shortcut_help_overlay, &ov, sizeof ov);
+    }
 }

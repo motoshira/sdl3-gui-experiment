@@ -15,7 +15,9 @@ typedef enum {
     TEXT_FIELD_TITLE = 0,
     TEXT_FIELD_MONO = 1,
     TEXT_FIELD_NOTES = 2,
-    TEXT_FIELD_COUNT = 3
+    TEXT_FIELD_WB_SEARCH = 3,
+    TEXT_FIELD_WB_NOTE = 4,
+    TEXT_FIELD_COUNT = 5
 } AppTextField;
 
 typedef enum {
@@ -111,6 +113,16 @@ typedef struct {
     bool chart_show_grid;
     bool chart_show_points;
 
+    /* Workbench view state */
+    char wb_search[APP_TEXT_MAX];
+    char wb_note[APP_NOTES_MAX];
+    TableSortCol wb_sort_col;
+    bool wb_sort_asc;
+    int wb_selected_id;
+    TableStatusFilter wb_filter;
+    int wb_time_range; /* 0=15m, 1=1h, 2=24h */
+    bool show_shortcut_help;
+
     int action_count;
     char last_event[128];
 } AppState;
@@ -138,7 +150,14 @@ typedef enum {
     ACT_CHART_SET_DATASET,
     ACT_CHART_TOGGLE_SERIES,
     ACT_CHART_TOGGLE_GRID,
-    ACT_CHART_TOGGLE_POINTS
+    ACT_CHART_TOGGLE_POINTS,
+    ACT_WB_SORT,
+    ACT_WB_SELECT,
+    ACT_WB_SET_FILTER,
+    ACT_WB_SET_RANGE,
+    ACT_WB_RESET,
+    ACT_TOGGLE_SHORTCUT_HELP,
+    ACT_CLOSE_SHORTCUT_HELP
 } AppActionKind;
 
 typedef struct {

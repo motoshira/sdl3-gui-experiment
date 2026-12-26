@@ -103,3 +103,21 @@ size_t arena_chunk_count(const Arena *a) {
     }
     return count;
 }
+
+size_t arena_bytes_used(const Arena *a) {
+    if (!a) return 0;
+    size_t total = 0;
+    for (const ArenaChunk *c = a->head; c; c = c->next) {
+        total += c->used;
+    }
+    return total;
+}
+
+size_t arena_bytes_allocated(const Arena *a) {
+    if (!a) return 0;
+    size_t total = 0;
+    for (const ArenaChunk *c = a->head; c; c = c->next) {
+        total += c->cap;
+    }
+    return total;
+}

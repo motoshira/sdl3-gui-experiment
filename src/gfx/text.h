@@ -69,6 +69,9 @@ typedef struct {
     TextCacheEntry cache[TEXT_OBJ_CACHE_MAX];
     char resolved_primary[FONT_ROLE_COUNT][FONT_PATH_MAX];
     char resolved_fallback[FONT_ROLE_COUNT][FONT_PATH_MAX];
+    int frame_cache_hits;
+    int frame_cache_misses;
+    int frame_cache_evictions;
 } TextEngine;
 
 bool font_config_load(FontConfig *cfg, const char *json_path, char *err, size_t err_cap);
@@ -89,5 +92,7 @@ int text_selection_rects(TextEngine *te, FontRole role, float size_dp, const cha
 
 const char *text_resolved_primary(const TextEngine *te, FontRole role);
 const char *text_resolved_fallback(const TextEngine *te, FontRole role);
+int text_cache_used(const TextEngine *te);
+int text_font_slots_used(const TextEngine *te);
 
 #endif

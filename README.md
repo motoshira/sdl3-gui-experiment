@@ -21,6 +21,7 @@ No third-party C libraries are required.
 
 ```sh
 make
+make test
 make run
 ```
 
@@ -45,7 +46,8 @@ Render a frame offscreen and save it as a BMP image (useful for automated visual
 - `Cmd/Ctrl + 1..5` (or `1..5`): Switch workspace view
 - `Cmd/Ctrl + T` (or `T`): Toggle Light / Dark theme
 - `Cmd/Ctrl + B` (or `B`): Toggle compact navigation sidebar
-- `Esc`: Quit
+- `?` / `F1`: Toggle keyboard shortcuts overlay
+- `Esc`: Dismiss overlay, unfocus text input, or quit
 
 ## Font Configuration
 
@@ -55,3 +57,4 @@ Fonts are configured via JSON (default: `config/fonts.json`) so Latin and Japane
 
 - [docs/architecture.md](docs/architecture.md) — Layered architecture, MVP / unidirectional data flow with immediate-mode views, graphics & text boundaries, and font configuration schema.
 - [docs/roadmap.md](docs/roadmap.md) — Milestones (M0–M4), target views, and future `SDL_GPU` / shader evaluation items.
+- [docs/evaluation.md](docs/evaluation.md) — M4 performance audit, visual/UX evaluation of `SDL_Renderer` + `SDL3_ttf`, and next steps for `SDL_GPU`.

@@ -270,6 +270,9 @@ void text_set_scale(TextEngine *te, float dpi_scale) {
 
 void text_begin_frame(TextEngine *te) {
     te->frame++;
+    te->frame_cache_hits = 0;
+    te->frame_cache_misses = 0;
+    te->frame_cache_evictions = 0;
 }
 
 static uint64_t hash_key(FontRole role, int px_size, int wrap_px, const char *s) {
@@ -303,6 +306,7 @@ static TTF_Text *get_cached_text(TextEngine *te, FontRole role, float size_dp, c
         if (e->hash == h && e->role == role && e->px_size == px_size && e->wrap_px == wrap_px &&
             strcmp(e->str, utf8) == 0) {
             e->last_frame = te->frame;
+            te->frame_cache_hits++;
             return e->text;
         }
         if (e->last_frame < oldest_frame) {
@@ -320,9 +324,12 @@ static TTF_Text *get_cached_text(TextEngine *te, FontRole role, float size_dp, c
         TTF_SetTextWrapWidth(t, wrap_px);
     }
 
+    te->frame_cache_misses++;
+
     int idx = free_idx >= 0 ? free_idx : oldest_idx;
     TextCacheEntry *dst = &te->cache[idx];
     if (dst->used) {
+        te->frame_cache_evictions++;
         if (dst->text) TTF_DestroyText(dst->text);
         free(dst->str);
     }
@@ -511,4 +518,20 @@ const char *text_resolved_primary(const TextEngine *te, FontRole role) {
 const char *text_resolved_fallback(const TextEngine *te, FontRole role) {
     if (role < 0 || role >= FONT_ROLE_COUNT) return "";
     return te->resolved_fallback[role];
+}
+
+int text_cache_used(const TextEngine *te) {
+    int n = 0;
+    for (int i = 0; i < TEXT_OBJ_CACHE_MAX; i++) {
+        if (te->cache[i].used) n++;
+    }
+    return n;
+}
+
+int text_font_slots_used(const TextEngine *te) {
+    int n = 0;
+    for (int i = 0; i < TEXT_FONT_CACHE_MAX; i++) {
+        if (te->fonts[i].used) n++;
+    }
+    return n;
 }
