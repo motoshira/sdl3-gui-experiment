@@ -135,12 +135,34 @@ static void test_reset_reuses_chunks(void) {
     arena_free(&a);
 }
 
+static void test_invalid_alignments(void) {
+    Arena a;
+    CHECK(arena_init(&a, 256));
+
+    /* Non-power-of-two alignments must be rejected */
+    CHECK(arena_alloc(&a, 16, 3) == NULL);
+    CHECK(arena_alloc(&a, 16, 6) == NULL);
+
+    /* Alignments exceeding chunk payload guarantee (alignof(max_align_t)) must be rejected */
+    size_t over_align = alignof(max_align_t) * 2u;
+    CHECK(arena_alloc(&a, 16, over_align) == NULL);
+    CHECK(arena_alloc(&a, 16, over_align * 2u) == NULL);
+
+    /* Valid alignments still succeed without creating extra chunks */
+    CHECK(arena_alloc(&a, 16, 0) != NULL);
+    CHECK(arena_alloc(&a, 16, alignof(max_align_t)) != NULL);
+    CHECK(arena_chunk_count(&a) == 1);
+
+    arena_free(&a);
+}
+
 int main(void) {
     test_init_and_zero_alloc();
     test_growth_and_pointer_stability();
     test_alignment_and_data_integrity();
     test_oversized_single_alloc();
     test_reset_reuses_chunks();
+    test_invalid_alignments();
     printf("test_arena: all tests passed\n");
     return 0;
 }
